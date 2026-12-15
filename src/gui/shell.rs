@@ -288,7 +288,12 @@ fn finish_reveal(weak: slint::Weak<AppWindow>, first: bool, tries: u32) {
         sync_decorations(&ui);
         keep_on_screen(ui.window());
     }
-    sys::raise(ui.window());
+    if ui.global::<App>().get_mini() {
+        // Мини-панель не забирает фокус клавиатуры и при пробуждении вторым запуском.
+        ui.window().set_minimized(false);
+    } else {
+        sys::raise(ui.window());
+    }
     Timer::single_shot(Duration::from_millis(150), || with_ctx(|c| full_repaint(&c.ui())));
 }
 
@@ -735,6 +740,14 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
                 ww.set_decorations(false);
                 ww.set_min_inner_size(Some(if app.get_classic() { LogicalSize::new(150.0, 150.0) } else { LogicalSize::new(min.0, min.1) }));
             });
+            // Мини-панель не принимает фокус клавиатуры: клики по ней не отнимают клавиши у окна,
+            // где пользователь работает, переключение раскладки доходит по назначению. Фокус,
+            // доставшийся панели при появлении, отдаём соседнему окну.
+            #[cfg(target_os = "linux")]
+            {
+                sys::set_focusable(w, false);
+                sys::yield_focus(w);
+            }
             let k = w.scale_factor();
             let (mini_w, mini_h) = match pl.classic_mini.get() {
                 _ if !app.get_classic() => (size.0, size.1),
@@ -776,6 +789,12 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
                 ww.set_max_inner_size(None::<LogicalSize<f64>>);
                 ww.set_min_inner_size(Some(LogicalSize::new(960.0, 640.0)));
             });
+            // Обычное окно снова принимает клавиатуру и берёт фокус: пользователь его открыл.
+            #[cfg(target_os = "linux")]
+            {
+                sys::set_focusable(w, true);
+                w.with_winit_window(|ww| ww.focus_window());
+            }
             sync_titlebar(&ui);
             match pl.normal.take() {
                 Some((pos, size, max)) => {

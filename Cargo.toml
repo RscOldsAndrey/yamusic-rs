@@ -72,6 +72,9 @@ async-io = "2"
 futures-lite = "2"
 # Токен в связке ключей (GNOME Keyring, KWallet) через тот же zbus.
 secret-service = { version = "5.2", default-features = false, features = ["rt-async-io-crypto-rust"] }
+# Поле `input` в WM_HINTS: мини-панель не отбирает фокус клавиатуры. winit не даёт менять
+# hint после создания окна — правим свойство напрямую.
+x11rb = "0.13"
 
 [build-dependencies]
 slint-build = "1.19"
