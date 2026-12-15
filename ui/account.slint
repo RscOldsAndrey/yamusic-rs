@@ -592,6 +592,35 @@ export component SettingsPage inherits Rectangle {
                 on: App.download-flac;
                 clicked => { App.setting("download-flac"); }
             }
+            VerticalLayout {
+                spacing: 16px;
+                Text {
+                    height: 24px;
+                    text: T.t("Мини-панель");
+                    vertical-alignment: center;
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: Theme.controls-color-primary-text-enabled-variant;
+                }
+                ModeOption {
+                    title: T.t("Карточка");
+                    desc: T.t("Плашка с названием и громкостью");
+                    selected: App.mini-style != "strip";
+                    clicked => { App.setting("mini-style:card"); }
+                }
+                ModeOption {
+                    title: T.t("Полоска");
+                    desc: T.t("Узкая полоска только с кнопками воспроизведения");
+                    selected: App.mini-style == "strip";
+                    clicked => { App.setting("mini-style:strip"); }
+                }
+                ModeOption {
+                    title: T.t("Плеер с листами");
+                    desc: T.t("Компактное окно с плейлистами, альбомами и исполнителями");
+                    selected: App.mini-style == "list";
+                    clicked => { App.setting("mini-style:list"); }
+                }
+            }
             if App.hidden-blocks != "": SettingItem {
                 title: T.t("Вернуть скрытые блоки");
                 desc: App.hidden-blocks;

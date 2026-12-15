@@ -5,7 +5,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use slint::winit_030::{winit, WinitWindowAccessor};
 use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
+// Таймер переразмеривания нужен только на Linux: там композитор перебивает размер окна.
+#[cfg(target_os = "linux")]
+use slint::Timer;
 use state::ListDownload;
 use yamusic_core::api::Track;
 use yamusic_core::config::{log, Config};
@@ -100,6 +104,40 @@ impl Ctx {
         app.set_logged_out(false);
         app.set_login_code(SharedString::new());
         self.player.send(Cmd::Login(t.access));
+    }
+
+    /// Мини-окно встаёт под текущий вид панели и её свёрнутость: смена вида или сворачивание
+    /// в строку переразмеривают окно сразу, без возврата в обычное. Вне мини-режима ничего не делает.
+    fn fit_mini_window(self: &Rc<Self>) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        // У классики своя мини-панель со своими размерами.
+        if !app.get_mini() || app.get_classic() {
+            return;
+        }
+        let (size, min) = {
+            let st = self.st.borrow();
+            let shaded = st.cfg.mini_shaded;
+            (super::mini::window_size(&st.cfg.mini_style, shaded), super::mini::min_window_size(&st.cfg.mini_style, shaded))
+        };
+        // Ограничение через winit, как в toggle-mini: Windows иначе не даст ужать окно.
+        ui.window().with_winit_window(|ww| {
+            ww.set_min_inner_size(Some(winit::dpi::LogicalSize::new(min.0, min.1)));
+        });
+        ui.window().set_size(slint::LogicalSize::new(size.0, size.1));
+        // Композитор на Linux возвращает прежний размер уже после запроса — повторяем, как в toggle-mini.
+        #[cfg(target_os = "linux")]
+        {
+            let weak = ui.as_weak();
+            Timer::single_shot(Duration::from_millis(150), move || {
+                let Some(ui) = weak.upgrade() else { return };
+                if ui.global::<App>().get_mini()
+                    && ui.window().size().height as f32 > (size.1 + 32.0) * ui.window().scale_factor()
+                {
+                    ui.window().set_size(slint::LogicalSize::new(size.0, size.1));
+                }
+            });
+        }
     }
 
     /// Токен живёт около года: за месяц до конца продлеваем его в фоне.
@@ -314,6 +352,33 @@ impl Ctx {
                     }
                 }
                 cfg.save();
+            }
+            "mini-style:card" | "mini-style:strip" | "mini-style:list" => {
+                let style = id.strip_prefix("mini-style:").unwrap_or("card");
+                app.set_mini_style(style.into());
+                {
+                    let mut st = self.st.borrow_mut();
+                    st.cfg.mini_style = style.to_string();
+                    st.cfg.save();
+                }
+                self.fit_mini_window();
+            }
+            "mini-shade" => {
+                let shaded = !app.get_mini_shaded();
+                app.set_mini_shaded(shaded);
+                {
+                    let mut st = self.st.borrow_mut();
+                    st.cfg.mini_shaded = shaded;
+                    st.cfg.save();
+                }
+                self.fit_mini_window();
+            }
+            "mini-ontop" => {
+                let on = !app.get_always_on_top();
+                app.set_always_on_top(on);
+                let mut st = self.st.borrow_mut();
+                st.cfg.mini_ontop = on;
+                st.cfg.save();
             }
             "download-flac" => {
                 let on = !app.get_download_flac();

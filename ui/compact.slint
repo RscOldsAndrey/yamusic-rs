@@ -1,0 +1,622 @@
+// Плеер с листами: компактное окно — управление воспроизведением, листы и библиотека.
+// Витрины в нём нет. Своих моделей и загрузчиков здесь нет: окно читает состояние основного
+// интерфейса (он скрыт) и зовёт его колбэки.
+
+import { Theme } from "theme.slint";
+import { Icons, Icon, IconButton, Cover, ScrollBar, Label } from "widgets.slint";
+import { TrackRow, Tab } from "rows.slint";
+import { T, App } from "state.slint";
+import { Page, TrackItem } from "models.slint";
+
+// Кнопка воспроизведения: круглая, цветом акцента — читается и в светлой, и в тёмной теме.
+component PlayButton inherits Rectangle {
+    in property <image> icon;
+    callback clicked;
+    width: 44px;
+    height: 44px;
+    border-radius: 22px;
+    background: ta.pressed ? (Theme.controls-color-primary-default-pressed)
+        : ta.has-hover ? (Theme.controls-color-primary-default-hovered)
+        : (Theme.controls-color-primary-default-enabled);
+    animate background { duration: App.motion ? Theme.duration-transition : 0ms; }
+    Icon {
+        source: root.icon;
+        size: 28px;
+        colorize: Theme.controls-color-secondary-on-default-enabled;
+    }
+    ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+// Плитка с обложкой и названием: альбом или исполнитель.
+component Tile inherits Rectangle {
+    in property <image> cover;
+    in property <string> title;
+    in property <bool> round;
+    callback clicked;
+    Cover {
+        // Без явного y Slint центрирует элемент по высоте плитки, и обложка налезает на подпись.
+        y: 0px;
+        width: parent.width;
+        height: parent.width;
+        radius: Theme.radius-size-m;
+        source: root.cover;
+        round: root.round;
+    }
+    Label {
+        y: parent.width + 6px;
+        width: parent.width;
+        height: 20px;
+        text: root.title;
+        overflow: elide;
+        font-size: Theme.font-size-label-m;
+        font-weight: 500;
+        color: Theme.controls-color-primary-text-enabled-variant;
+    }
+    TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Прокручиваемый список треков: создаёт только видимые строки, как список основного окна.
+component TrackList inherits Rectangle {
+    in property <[TrackItem]> tracks;
+    in property <int> current;
+    // Откуда строка: по этому имени Rust находит трек для ссылок и обложек.
+    in property <string> block;
+    // Что открыто: с новым листом или исполнителем прокрутка возвращается наверх.
+    in property <string> key;
+    callback play(int);
+    callback like(int);
+    property <length> row-h: 56px;
+
+    flick := Flickable {
+        mouse-drag-pan-enabled: false;
+        // Окно строк чуть больше видимого, чтобы при прокрутке не мелькали пустоты.
+        property <int> first: max(0, floor(-self.content-y / root.row-h) - 2);
+        property <int> count: max(0, min(root.tracks.length - self.first, ceil(self.height / root.row-h) + 4));
+        content-height: root.tracks.length * root.row-h;
+        for r in self.count: TrackRow {
+            property <int> i: flick.first + r;
+            property <string> tid: root.tracks[self.i].id;
+            x: 0;
+            y: self.i * root.row-h;
+            width: root.width;
+            item: root.tracks[self.i];
+            block: root.block;
+            index: self.i;
+            current: self.i == root.current;
+            // Обложки строк списка грузятся по запросу; у исполнителя они приходят с моделью.
+            init => { if root.block == "list" { App.request-cover(self.i); } }
+            changed tid => { if root.block == "list" { App.request-cover(self.i); } }
+            play => { root.play(self.i); }
+            like => { root.like(self.i); }
+        }
+    }
+    ScrollBar {
+        content-y <=> flick.content-y;
+        content-height: flick.content-height;
+        remember: false;
+    }
+    changed key => { flick.content-y = 0px; }
+}
+
+// Кнопка строки заголовка: 0 свернуть в панель задач, 2 закрыть, 3 обычное окно,
+// 4 свернуть в строку воспроизведения, 5 поверх всех окон.
+component CaptionBtn inherits Rectangle {
+    in property <int> kind;
+    in property <bool> active;
+    in property <string> tip;
+    callback clicked;
+    width: 28px;
+    height: 26px;
+    background: ta.has-hover ? (kind == 2 ? #c42b1c : Theme.controls-color-secondary-default-hovered) : transparent;
+    animate background { duration: App.motion ? 150ms : 0ms; }
+    property <brush> ink: ta.has-hover && kind == 2 ? #fff
+        : active ? (Theme.controls-color-primary-default-enabled)
+        : Theme.controls-color-primary-text-enabled-variant;
+    if kind == 0: Rectangle {
+        width: 10px;
+        height: 1px;
+        background: ink;
+    }
+    if kind == 2: Path {
+        width: 10px;
+        height: 10px;
+        commands: "M 0 0 L 10 10 M 10 0 L 0 10";
+        stroke: ink;
+        stroke-width: 1px;
+        viewbox-width: 10;
+        viewbox-height: 10;
+    }
+    if kind == 3 || kind == 4: Rectangle {
+        width: 10px;
+        height: 8px;
+        border-width: 1px;
+        border-color: ink;
+        // Обычное окно — с маленьким окном внутри; строка воспроизведения — с одной шапкой.
+        if kind == 3: Rectangle { x: 4px; y: 3px; width: 4px; height: 3px; background: root.ink; }
+        if kind == 4: Rectangle { x: 0; y: 0; width: 8px; height: 3px; background: root.ink; }
+    }
+    if kind == 5: Path {
+        width: 10px;
+        height: 10px;
+        commands: "M 5 1 L 5 7 M 2 4 L 5 1 L 8 4 M 1 9 L 9 9";
+        stroke: ink;
+        stroke-width: 1px;
+        viewbox-width: 10;
+        viewbox-height: 10;
+    }
+    property <bool> tip-hot: ta.has-hover && root.tip != "";
+    changed tip-hot => {
+        if self.tip-hot {
+            App.tip = root.tip;
+            App.tip-x = self.absolute-position.x + self.width / 2;
+            // Подсказка 28 px высотой: точка под ней ставит подсказку под кнопкой, а не над окном.
+            App.tip-y = self.absolute-position.y + self.height + 28px + 6px;
+            App.tip-above = true;
+        } else if App.tip == root.tip {
+            App.tip = "";
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ListPlayer inherits Rectangle {
+    // 0 — листы, 1 — библиотека, 2 — исполнители.
+    property <int> mode: 0;
+    // Открыты треки листа, альбома или исполнителя, а не сетка раздела.
+    property <bool> opened: App.page == Page.list || App.page == Page.artist;
+    property <bool> on: App.has-track;
+    property <float> progress: App.duration > 0 ? App.position / App.duration : 0;
+    property <float> drag-progress: -1;
+    property <float> shown: drag-progress >= 0 ? drag-progress : progress;
+    // Выбранный лист: «Мне нравится» или цель плейлиста — по нему подсвечивается вкладка.
+    property <string> sheet;
+    property <brush> ink: Theme.controls-color-primary-text-enabled-variant;
+    property <brush> ink2: Theme.controls-color-primary-text-enabled;
+
+    property <length> top: 26px;
+    property <length> modes-y: root.top + 138px;
+    // В «Листах» над вкладками — вкладки коллекции (свои / понравившиеся).
+    property <bool> pl-tabs: mode == 0 && App.playlist-tabs.length > 1;
+    property <bool> al-tabs: mode == 1 && App.album-tabs.length > 1;
+    property <length> sub-y: modes-y + 38px;
+    property <length> chips-y: sub-y + (pl-tabs ? 28px : 0px);
+    property <length> body-y: chips-y + (mode == 0 || al-tabs ? 42px : 0px);
+    property <length> controls-x: (self.width - 132px) / 2;
+
+    // Сетка раздела живёт на своей странице основного интерфейса: он скрыт, но его навигация
+    // подгружает данные — коллекцию и исполнителей.
+    function show-section() {
+        if mode == 2 {
+            App.navigate(Page.artists);
+        } else {
+            App.navigate(Page.collection);
+        }
+    }
+    init => { root.show-section(); }
+    changed mode => { root.show-section(); }
+
+    background: Theme.background-color-primary-enabled-content;
+
+    // Строка заголовка: тянется за неё, двойной клик возвращает обычное окно. Справа — то, чего
+    // мини-панели не хватало: строка воспроизведения, «поверх всех», окно, панель задач, закрытие.
+    TouchArea {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: root.top;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                App.drag-window();
+            }
+        }
+        double-clicked => { App.toggle-mini(); }
+        // Ширина — как у классических списков: без неё раскладка занимает всю полосу и кнопки остаются слева.
+        HorizontalLayout {
+            x: parent.width - self.width;
+            width: self.preferred-width;
+            height: parent.height;
+            spacing: 2px;
+            CaptionBtn {
+                kind: 4;
+                tip: T.t("Свернуть в строку воспроизведения");
+                clicked => { App.setting("mini-shade"); }
+            }
+            CaptionBtn {
+                kind: 5;
+                active: App.always-on-top;
+                tip: App.always-on-top ? T.t("Поверх всех окон: включено") : T.t("Поверх всех окон: выключено");
+                clicked => { App.setting("mini-ontop"); }
+            }
+            CaptionBtn {
+                kind: 3;
+                tip: T.t("Обычное окно");
+                clicked => { App.toggle-mini(); }
+            }
+            CaptionBtn {
+                kind: 0;
+                tip: T.t("Свернуть в панель задач");
+                clicked => { App.minimize(); }
+            }
+            CaptionBtn {
+                kind: 2;
+                tip: T.t("Закрыть");
+                clicked => { App.close(); }
+            }
+        }
+    }
+
+    // Шапка: тянется за любое место, двойной клик возвращает обычное окно, колесо мыши — громкость.
+    TouchArea {
+        x: 0;
+        y: root.top;
+        width: parent.width;
+        height: root.modes-y - root.top;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                App.drag-window();
+            }
+        }
+        double-clicked => { App.toggle-mini(); }
+        scroll-event(e) => {
+            App.set-volume(max(0, min(1, App.volume + (e.delta-y > 0 ? 0.05 : -0.05))));
+            accept
+        }
+
+        if on: Cover {
+            x: 16px;
+            y: 10px;
+            width: 56px;
+            height: 56px;
+            radius: Theme.radius-size-m;
+            source: App.cover;
+        }
+        Text {
+            x: 84px;
+            y: 10px;
+            width: parent.width - self.x - 52px;
+            height: 22px;
+            text: on ? App.title : App.app-name;
+            overflow: elide;
+            font-size: Theme.font-size-headline-xs;
+            font-weight: 700;
+            color: root.ink;
+        }
+        Text {
+            x: 84px;
+            y: 34px;
+            width: parent.width - self.x - 52px;
+            height: 20px;
+            text: on ? App.artists : "";
+            overflow: elide;
+            font-size: Theme.font-size-label-m;
+            color: root.ink2;
+        }
+        Text {
+            x: 84px;
+            y: 56px;
+            width: parent.width - self.x - 52px;
+            height: 18px;
+            text: on ? App.format-time(App.position) + " / " + App.format-time(App.duration) : "";
+            font-size: Theme.font-size-label-xs;
+            color: root.ink2;
+        }
+        IconButton {
+            x: parent.width - 44px;
+            y: 8px;
+            icon: App.liked ? Icons.liked : Icons.like;
+            enabled: on;
+            tint: root.ink2;
+            clicked => { App.like(); }
+        }
+    }
+
+    // Перемотка: полоса на всю ширину, тянуть можно по всей зоне.
+    Rectangle {
+        x: 16px;
+        y: root.top + 74px;
+        width: parent.width - 32px;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.controls-color-secondary-default-enabled;
+        Rectangle {
+            x: 0;
+            width: on ? parent.width * root.shown : 0;
+            height: 4px;
+            border-radius: 2px;
+            background: (Theme.controls-color-primary-default-enabled);
+        }
+    }
+    TouchArea {
+        x: 0;
+        y: root.top + 66px;
+        width: parent.width;
+        height: 20px;
+        enabled: on;
+        mouse-cursor: MouseCursor.pointer;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.drag-progress = max(0, min(1, self.mouse-x / root.width));
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.drag-progress >= 0 {
+                App.seek(root.drag-progress * App.duration);
+                root.drag-progress = -1;
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.drag-progress = max(0, min(1, self.mouse-x / root.width));
+            }
+        }
+    }
+
+    IconButton {
+        x: root.controls-x;
+        y: root.top + 94px;
+        icon: Icons.prev-small;
+        enabled: on && App.can-prev;
+        tint: root.ink;
+        clicked => { App.prev(); }
+    }
+    PlayButton {
+        x: root.controls-x + 44px;
+        y: root.top + 88px;
+        icon: App.playing ? Icons.pause-filled : Icons.play-filled;
+        clicked => { App.play-pause(); }
+    }
+    IconButton {
+        x: root.controls-x + 100px;
+        y: root.top + 94px;
+        icon: Icons.next-small;
+        enabled: on;
+        tint: root.ink;
+        clicked => { App.next(); }
+    }
+    IconButton {
+        x: parent.width - 44px;
+        y: root.top + 94px;
+        icon: App.volume <= 0 ? Icons.volume-off : Icons.volume;
+        tint: root.ink;
+        clicked => { App.toggle-mute(); }
+    }
+
+    HorizontalLayout {
+        x: 12px;
+        y: root.modes-y;
+        width: parent.width - 24px;
+        height: 36px;
+        spacing: 8px;
+        alignment: start;
+        Tab { text: T.t("Листы"); selected: root.mode == 0; clicked => { root.mode = 0; } }
+        Tab { text: T.t("Библиотека"); selected: root.mode == 1; clicked => { root.mode = 1; } }
+        Tab { text: T.t("Исполнители"); selected: root.mode == 2; clicked => { root.mode = 2; } }
+    }
+
+    if root.pl-tabs: HorizontalLayout {
+        x: 16px;
+        y: root.sub-y;
+        width: parent.width - 32px;
+        height: 28px;
+        spacing: 16px;
+        alignment: start;
+        for name[i] in App.playlist-tabs: Rectangle {
+            width: lab.preferred-width;
+            lab := Text {
+                y: 0;
+                height: parent.height;
+                text: name;
+                vertical-alignment: center;
+                font-size: Theme.font-size-label-m;
+                font-weight: i == App.playlist-tab ? 700 : 500;
+                color: i == App.playlist-tab ? root.ink : root.ink2;
+            }
+            TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { App.select-playlist-tab(i); }
+            }
+        }
+    }
+
+    // Листы: «Мне нравится» и плейлисты вкладки коллекции; ряд уходит вбок, если не помещается.
+    if mode == 0: Flickable {
+        x: 0;
+        y: root.chips-y;
+        width: parent.width;
+        height: 36px;
+        content-width: max(self.width, pl-chips.preferred-width);
+        content-height: self.height;
+        pl-chips := HorizontalLayout {
+            alignment: start;
+            spacing: 8px;
+            padding-left: 12px;
+            padding-right: 12px;
+            Tab {
+                text: T.t("Мне нравится");
+                selected: root.sheet == "likes";
+                clicked => { root.sheet = "likes"; App.open-likes(); }
+            }
+            for p[i] in App.playlists: Tab {
+                text: p.title;
+                selected: root.sheet == p.playlist-target;
+                clicked => { root.sheet = p.playlist-target; App.open-playlist(i); }
+            }
+        }
+    }
+
+    // Библиотека: вкладки альбомов (свои / понравившиеся).
+    if root.al-tabs: Flickable {
+        x: 0;
+        y: root.chips-y;
+        width: parent.width;
+        height: 36px;
+        content-width: max(self.width, al-chips.preferred-width);
+        content-height: self.height;
+        al-chips := HorizontalLayout {
+            alignment: start;
+            spacing: 8px;
+            padding-left: 12px;
+            padding-right: 12px;
+            for name[i] in App.album-tabs: Tab {
+                text: name;
+                selected: i == App.album-tab;
+                clicked => { App.select-album-tab(i); }
+            }
+        }
+    }
+
+    if !root.opened && root.mode == 0: Text {
+        x: 16px;
+        y: root.body-y + 16px;
+        width: parent.width - 32px;
+        height: 24px;
+        text: T.t("Выберите лист");
+        horizontal-alignment: center;
+        color: root.ink2;
+        font-size: Theme.font-size-label-m;
+    }
+
+    // Библиотека: сетка альбомов с обложками.
+    if !root.opened && root.mode == 1: alb := Flickable {
+        x: 0;
+        y: root.body-y;
+        width: parent.width;
+        height: parent.height - self.y;
+        mouse-drag-pan-enabled: false;
+        property <length> w: self.width - 32px;
+        property <int> cols: max(2, floor((w + 12px) / 136px));
+        property <length> ts: (w - (cols - 1) * 12px) / cols;
+        content-height: 16px + ceil(App.albums.length / cols) * (ts + 44px);
+        for a[i] in App.albums: Tile {
+            x: 16px + mod(i, alb.cols) * (alb.ts + 12px);
+            y: 16px + floor(i / alb.cols) * (alb.ts + 44px);
+            width: alb.ts;
+            height: alb.ts + 44px;
+            cover: a.cover;
+            title: a.title;
+            clicked => { App.open-album(i); }
+        }
+        ScrollBar {
+            content-y <=> alb.content-y;
+            content-height: alb.content-height;
+            remember: false;
+        }
+    }
+
+    // Исполнители: любимые, под ними топ месяца.
+    if !root.opened && root.mode == 2: art := Flickable {
+        x: 0;
+        y: root.body-y;
+        width: parent.width;
+        height: parent.height - self.y;
+        mouse-drag-pan-enabled: false;
+        property <length> w: self.width - 32px;
+        property <int> cols: max(2, floor((w + 12px) / 136px));
+        property <length> ts: (w - (cols - 1) * 12px) / cols;
+        property <length> cell: ts + 44px;
+        // Любимых может не быть: тогда заголовок и сетку не показываем.
+        property <bool> has-liked: App.my-artists.length > 0;
+        property <length> liked-h: has-liked ? 40px + ceil(App.my-artists.length / cols) * cell : 0px;
+        content-height: 16px + liked-h + 40px + ceil(App.top-artists.length / cols) * cell;
+        if has-liked: Text {
+            x: 16px;
+            y: 16px;
+            width: art.w;
+            height: 24px;
+            text: T.t("Любимые исполнители");
+            font-size: Theme.font-size-headline-s;
+            font-weight: 700;
+            color: root.ink;
+        }
+        for a[i] in App.my-artists: Tile {
+            x: 16px + mod(i, art.cols) * (art.ts + 12px);
+            y: 56px + floor(i / art.cols) * art.cell;
+            width: art.ts;
+            height: art.cell;
+            cover: a.cover;
+            title: a.title;
+            round: true;
+            clicked => { App.open-card("my-artists", i); }
+        }
+        Text {
+            x: 16px;
+            y: 16px + art.liked-h;
+            width: art.w;
+            height: 24px;
+            text: T.t("Ваш топ месяца");
+            font-size: Theme.font-size-headline-s;
+            font-weight: 700;
+            color: root.ink;
+        }
+        for a[i] in App.top-artists: Tile {
+            x: 16px + mod(i, art.cols) * (art.ts + 12px);
+            y: 56px + art.liked-h + floor(i / art.cols) * art.cell;
+            width: art.ts;
+            height: art.cell;
+            cover: a.cover;
+            title: a.name;
+            round: true;
+            clicked => { App.open-top-artist(i); }
+        }
+        ScrollBar {
+            content-y <=> art.content-y;
+            content-height: art.content-height;
+            remember: false;
+        }
+    }
+
+    // Треки открытого листа или исполнителя.
+    if root.opened: Rectangle {
+        x: 0;
+        y: root.body-y;
+        width: parent.width;
+        height: parent.height - self.y;
+        IconButton {
+            x: 8px;
+            y: 2px;
+            icon: Icons.arrow-left-small;
+            tint: root.ink;
+            clicked => { root.show-section(); }
+        }
+        Text {
+            x: 44px;
+            y: 0;
+            width: parent.width - self.x - 12px;
+            height: 36px;
+            text: App.page == Page.artist ? App.ar-name : App.list-title;
+            overflow: elide;
+            vertical-alignment: center;
+            font-size: Theme.font-size-label-m;
+            font-weight: 700;
+            color: root.ink;
+        }
+        if App.page == Page.list: TrackList {
+            x: 4px;
+            y: 40px;
+            width: parent.width - 8px;
+            height: parent.height - self.y;
+            tracks: App.tracks;
+            current: App.list-current;
+            block: "list";
+            key: App.list-title;
+            play(i) => { App.play-list(i); }
+            like(i) => { App.like-track(i); }
+        }
+        if App.page == Page.artist: TrackList {
+            x: 4px;
+            y: 40px;
+            width: parent.width - 8px;
+            height: parent.height - self.y;
+            tracks: App.ar-popular;
+            current: App.ar-current;
+            block: "ar-popular";
+            key: App.ar-name;
+            play(i) => { App.artist-play-track(i); }
+            like(i) => { App.artist-like-track(i); }
+        }
+    }
+}

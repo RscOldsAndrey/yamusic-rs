@@ -3,7 +3,8 @@
 import { Theme } from "theme.slint";
 import { Icons, Icon, IconButton, CircleButton, PillButton, Cover, Shimmer, Fade, TipLayer, Label } from "widgets.slint";
 import { Navbar } from "navbar.slint";
-import { PlayerBar, MiniPlayer } from "playerbar.slint";
+import { PlayerBar, MiniPlayer, MiniStrip } from "playerbar.slint";
+import { ListPlayer } from "compact.slint";
 import { ListPage } from "list.slint";
 import { CollectionPage } from "collection.slint";
 import { WavePage } from "wave.slint";
@@ -91,11 +92,13 @@ export component AppWindow inherits Window {
     // или стандартное окно Windows. В мини-плеере рамка всегда своя.
     property <bool> own-frame: !App.system-frame || App.mini;
     no-frame: own-frame;
-    always-on-top: App.mini;
+    always-on-top: App.mini && App.always-on-top;
     preferred-width: 1280px;
     preferred-height: 800px;
-    min-width: App.mini ? (App.classic ? 150px : 320px) : 960px;
-    min-height: App.mini ? (App.classic ? 150px : 88px) : 640px;
+    // У плеера с листами минимумы другие: шапка, вкладки и несколько строк должны помещаться;
+    // свёрнутый в строку, он занимает столько же, сколько вид «полоска».
+    min-width: App.mini ? (App.classic ? 150px : (App.mini-style == "strip" || (App.mini-style == "list" && App.mini-shaded) ? 220px : 320px)) : 960px;
+    min-height: App.mini ? (App.classic ? 150px : (App.mini-style == "strip" || (App.mini-style == "list" && App.mini-shaded) ? 40px : App.mini-style == "list" ? 400px : 88px)) : 640px;
     // Мини-режим классики не больше 500; 32000 — без предела (у X11 он 32767).
     max-width: App.mini && App.classic ? 500px : 32000px;
     max-height: App.mini && App.classic ? 500px : 32000px;
@@ -722,7 +725,22 @@ export component AppWindow inherits Window {
         }
     }
 
-    if App.mini && !App.classic: MiniPlayer {
+    if App.mini && !App.classic && App.mini-style == "list" && !App.mini-shaded: ListPlayer {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+    }
+
+    // Свёрнутый плеер с листами — та же строка воспроизведения, с кнопкой возврата к листам.
+    if App.mini && !App.classic && (App.mini-style == "strip" || (App.mini-style == "list" && App.mini-shaded)): MiniStrip {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        expandable: App.mini-style == "list";
+    }
+    if App.mini && !App.classic && App.mini-style != "strip" && App.mini-style != "list": MiniPlayer {
         x: 0;
         y: 0;
         width: parent.width;
@@ -734,14 +752,14 @@ export component AppWindow inherits Window {
         width: parent.width;
         height: parent.height;
     }
-    if App.mini && App.classic: ResizeEdge { dir: 0; x: 8px; y: 0; width: parent.width - 16px; height: 4px; }
-    if App.mini && App.classic: ResizeEdge { dir: 4; x: 8px; y: parent.height - 4px; width: parent.width - 16px; height: 4px; }
-    if App.mini && App.classic: ResizeEdge { dir: 1; x: parent.width - 8px; y: 0; width: 8px; height: 8px; }
-    if App.mini && App.classic: ResizeEdge { dir: 6; x: 0; y: 8px; width: 4px; height: parent.height - 16px; }
-    if App.mini && App.classic: ResizeEdge { dir: 2; x: parent.width - 4px; y: 8px; width: 4px; height: parent.height - 16px; }
-    if App.mini && App.classic: ResizeEdge { dir: 7; x: 0; y: 0; width: 8px; height: 8px; }
-    if App.mini && App.classic: ResizeEdge { dir: 5; x: 0; y: parent.height - 8px; width: 8px; height: 8px; }
-    if App.mini && App.classic: ResizeEdge { dir: 3; x: parent.width - 8px; y: parent.height - 8px; width: 8px; height: 8px; }
+    if App.mini && (App.classic || (App.mini-style == "list" && !App.mini-shaded)): ResizeEdge { dir: 0; x: 8px; y: 0; width: parent.width - 16px; height: 4px; }
+    if App.mini && (App.classic || (App.mini-style == "list" && !App.mini-shaded)): ResizeEdge { dir: 4; x: 8px; y: parent.height - 4px; width: parent.width - 16px; height: 4px; }
+    if App.mini && (App.classic || (App.mini-style == "list" && !App.mini-shaded)): ResizeEdge { dir: 1; x: parent.width - 8px; y: 0; width: 8px; height: 8px; }
+    if App.mini && (App.classic || (App.mini-style == "list" && !App.mini-shaded)): ResizeEdge { dir: 6; x: 0; y: 8px; width: 4px; height: parent.height - 16px; }
+    if App.mini && (App.classic || (App.mini-style == "list" && !App.mini-shaded)): ResizeEdge { dir: 2; x: parent.width - 4px; y: 8px; width: 4px; height: parent.height - 16px; }
+    if App.mini && (App.classic || (App.mini-style == "list" && !App.mini-shaded)): ResizeEdge { dir: 7; x: 0; y: 0; width: 8px; height: 8px; }
+    if App.mini && (App.classic || (App.mini-style == "list" && !App.mini-shaded)): ResizeEdge { dir: 5; x: 0; y: parent.height - 8px; width: 8px; height: 8px; }
+    if App.mini && (App.classic || (App.mini-style == "list" && !App.mini-shaded)): ResizeEdge { dir: 3; x: parent.width - 8px; y: parent.height - 8px; width: 8px; height: 8px; }
 
     TipLayer {
         x: 0;

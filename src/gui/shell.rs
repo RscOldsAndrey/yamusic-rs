@@ -706,6 +706,15 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
         let Some(ui) = weak.upgrade() else { return };
         let app = ui.global::<App>();
         let w = ui.window();
+        // Размеры окна под вид мини-панели из конфига (полоска или карточка); классическая
+        // тема мини не касается — у неё свои размеры из classic_mini.
+        let mut size = (400.0f32, 88.0);
+        let mut min = (320.0f32, 88.0);
+        with_ctx(|c| {
+            let st = c.st.borrow();
+            size = super::mini::window_size(&st.cfg.mini_style, st.cfg.mini_shaded);
+            min = super::mini::min_window_size(&st.cfg.mini_style, st.cfg.mini_shaded);
+        });
         if !app.get_mini() {
             let was_max = window_maximized(w);
             pl.normal.set(Some((window_pos(w), w.size(), was_max)));
@@ -724,11 +733,11 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
                     ww.set_maximized(false);
                 }
                 ww.set_decorations(false);
-                ww.set_min_inner_size(Some(if app.get_classic() { LogicalSize::new(150.0, 150.0) } else { LogicalSize::new(320.0, 88.0) }));
+                ww.set_min_inner_size(Some(if app.get_classic() { LogicalSize::new(150.0, 150.0) } else { LogicalSize::new(min.0, min.1) }));
             });
             let k = w.scale_factor();
             let (mini_w, mini_h) = match pl.classic_mini.get() {
-                _ if !app.get_classic() => (400.0, 88.0),
+                _ if !app.get_classic() => (size.0, size.1),
                 Some(s) => ((s.width as f32 / k).clamp(150.0, 500.0), (s.height as f32 / k).clamp(150.0, 500.0)),
                 None => (300.0, 300.0),
             };

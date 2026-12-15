@@ -51,5 +51,7 @@ fn main() -> Result<(), slint::PlatformError> {
     platform::sys::refresh_autostart();
     // Без трея на Linux спрятанное окно было бы не вернуть.
     let start_hidden = cfg!(windows) && std::env::args().any(|a| a == "--tray");
-    gui::run(start_hidden)
+    // Сразу мини-панелью того вида, что выбран в настройках: например, плеером с листами.
+    let start_mini = std::env::args().any(|a| a == "--mini");
+    gui::run(start_hidden, start_mini)
 }

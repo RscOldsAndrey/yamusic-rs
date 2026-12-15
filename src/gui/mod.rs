@@ -8,6 +8,7 @@ mod covers;
 mod fullscreen;
 mod keys;
 mod menus;
+mod mini;
 mod modals;
 mod nav;
 mod pages;
@@ -148,7 +149,7 @@ impl Ctx {
     }
 }
 
-pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
+pub fn run(start_hidden: bool, start_mini: bool) -> Result<(), slint::PlatformError> {
     // Настроек ещё нет — первый запуск: язык берём из языков системы, как оригинал. Дальше
     // он сохраняется вместе с остальными настройками и уже не меняется сам.
     let first_run = !yamusic_core::config::dir().join("config.json").exists();
@@ -205,6 +206,9 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     ui.global::<T>().set_lang(cfg.lang.clone().into());
     ui.global::<T>().on_tr(|s: SharedString| SharedString::from(crate::i18n::tr(s.as_str())));
     app.set_nav_collapsed(cfg.navbar_collapsed);
+    app.set_mini_style(cfg.mini_style.clone().into());
+    app.set_mini_shaded(cfg.mini_shaded);
+    app.set_always_on_top(cfg.mini_ontop);
     app.set_hide_nav_trends(cfg.hide_nav_trends);
     app.set_hide_nav_concerts(cfg.hide_nav_concerts);
     app.set_hide_nav_nonmusic(cfg.hide_nav_nonmusic);
@@ -279,6 +283,15 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
 
     if !start_hidden {
         reveal(&ui);
+    }
+    if start_mini {
+        // Окно сначала встаёт в сохранённые место и размер — их мини-режим и запомнит как обычные.
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(300), move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<App>().invoke_toggle_mini();
+            }
+        });
     }
     slint::run_event_loop_until_quit()?;
     player.leave();
