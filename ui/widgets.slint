@@ -282,9 +282,10 @@ export component IconButton inherits Rectangle {
         animate colorize { duration: App.motion ? Theme.duration-transition : 0ms; }
     }
     ta := TouchArea {
-        enabled: enabled;
-        mouse-cursor: MouseCursor.pointer;
-        clicked => { root.clicked(); }
+        // TouchArea не выключаем: неактивная кнопка внутри bar-ta пропустила бы клик в
+        // панель, а та открывает фуллскрин. Клик съедаем всегда, действие — по доступности.
+        mouse-cursor: enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { if enabled { root.clicked(); } }
     }
 }
 
@@ -330,11 +331,12 @@ export component BarButton inherits Rectangle {
         animate colorize { duration: App.motion && root.smooth-color ? Theme.duration-transition : 0ms; easing: ease; }
     }
     ta := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: MouseCursor.pointer;
-        clicked => { root.clicked(); }
+        // TouchArea не выключаем: неактивная кнопка в бар-ta пропустила бы клик в панель,
+        // а та открывает фуллскрин. Клик съедаем всегда, действие — по доступности.
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { if root.enabled { root.clicked(); } }
         scroll-event(e) => {
-            if !root.scroll-volume {
+            if !root.scroll-volume || !root.enabled {
                 return reject;
             }
             App.set-volume(App.wheel-volume(e.delta-y));
