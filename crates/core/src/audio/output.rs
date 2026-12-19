@@ -8,45 +8,86 @@ use rodio::{Sink, StreamError};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-/// Сколько последних сэмплов помнит [`Tap`]: окно анализатора пятна «Моей волны»
+/// Сколько последних сэмплов отдаёт [`Tap::snapshot`]: окно анализатора пятна «Моей волны»
 /// (`analyser.fftSize = 32` у оригинала).
 pub const TAP_LEN: usize = 32;
 
+/// Сколько последних кадров держит кольцо [`Tap`]: целиком окно анализатора спектра.
+const RING: usize = crate::audio::spectrum::WINDOW;
+
 /// Последние сэмплы, ушедшие в звуковую карту, сведённые в моно: по ним пятно «Моей волны»
-/// откликается на музыку. У оригинала анализатор стоит в конце цепочки деки, после громкости
-/// и кроссфейда (`gainNode → analyser → destination`), — здесь это выход микшера. Звуковой
-/// поток пишет только атомики и только пока кто-то слушает.
+/// и столбики спектра ретро-плеера откликаются на музыку. У оригинала анализатор стоит
+/// в конце цепочки деки, после громкости и кроссфейда (`gainNode → analyser → destination`),
+/// — здесь это выход микшера. Звуковой поток пишет только атомики и только пока кто-то слушает.
 pub struct Tap {
     on: AtomicBool,
-    ring: [AtomicU32; TAP_LEN],
+    /// Анализатор спектра слушает кольцо своим флагом: пятно на своей странице гасит только свой.
+    spectrum: AtomicBool,
+    ring: [AtomicU32; RING],
     pos: AtomicUsize,
     /// Сколько раз звуковой поток писал: не растёт — звук не идёт и в кольце старые сэмплы.
     writes: AtomicU32,
     rate: AtomicU32,
 }
 
-pub static TAP: Tap = Tap {
-    on: AtomicBool::new(false),
-    ring: [const { AtomicU32::new(0) }; TAP_LEN],
-    pos: AtomicUsize::new(0),
-    writes: AtomicU32::new(0),
-    rate: AtomicU32::new(44_100),
-};
-
-// Слушает только пятно на ПК, на Android его нет.
+// Слушают только пятно на ПК и анализатор спектра, на Android их нет.
 #[cfg_attr(target_os = "android", allow(dead_code))]
 impl Tap {
+    const fn new() -> Self {
+        Tap {
+            on: AtomicBool::new(false),
+            spectrum: AtomicBool::new(false),
+            ring: [const { AtomicU32::new(0) }; RING],
+            pos: AtomicUsize::new(0),
+            writes: AtomicU32::new(0),
+            rate: AtomicU32::new(44_100),
+        }
+    }
+
+    /// Кольцо слушает пятно «Моей волны».
     pub fn listen(&self, on: bool) {
         self.on.store(on, Ordering::Relaxed);
     }
 
+    /// Кольцо слушает анализатор спектра.
+    pub fn listen_spectrum(&self, on: bool) {
+        self.spectrum.store(on, Ordering::Relaxed);
+    }
+
+    fn wanted(&self) -> bool {
+        self.on.load(Ordering::Relaxed) || self.spectrum.load(Ordering::Relaxed)
+    }
+
+    /// Один кадр в кольцо.
+    fn push(&self, sample: f32) {
+        let pos = self.pos.load(Ordering::Relaxed);
+        self.ring[pos].store(sample.to_bits(), Ordering::Relaxed);
+        self.pos.store((pos + 1) % RING, Ordering::Relaxed);
+    }
+
+    /// Счётчик записей: не растёт — звук не идёт.
+    pub fn writes(&self) -> u32 {
+        self.writes.load(Ordering::Relaxed)
+    }
+
     /// Счётчик записей, последние сэмплы от старых к новым и частота выхода.
     pub fn snapshot(&self) -> (u32, [f32; TAP_LEN], u32) {
+        // Кольцо длиннее окна пятна: его начало отступает от позиции записи.
         let pos = self.pos.load(Ordering::Relaxed);
-        let samples = std::array::from_fn(|i| f32::from_bits(self.ring[(pos + i) % TAP_LEN].load(Ordering::Relaxed)));
-        (self.writes.load(Ordering::Relaxed), samples, self.rate.load(Ordering::Relaxed))
+        let first = (pos + RING - TAP_LEN) % RING;
+        let samples = std::array::from_fn(|i| f32::from_bits(self.ring[(first + i) % RING].load(Ordering::Relaxed)));
+        (self.writes(), samples, self.rate.load(Ordering::Relaxed))
+    }
+
+    /// Всё кольцо от старых кадров к новым и частота выхода: окно анализатора спектра.
+    pub fn window(&self) -> ([f32; RING], u32) {
+        let pos = self.pos.load(Ordering::Relaxed);
+        let samples = std::array::from_fn(|i| f32::from_bits(self.ring[(pos + i) % RING].load(Ordering::Relaxed)));
+        (samples, self.rate.load(Ordering::Relaxed))
     }
 }
+
+pub static TAP: Tap = Tap::new();
 
 /// С этого модуля пик закругляется: −1 дБ. Ниже сэмпл идёт как есть, громкость записи не падает.
 const PEAK_KNEE: f32 = 0.8912509;
@@ -64,15 +105,15 @@ fn hold_peak(sample: f32) -> f32 {
     (PEAK_KNEE + rise).copysign(sample)
 }
 
-/// Заполнить буфер звуковой карты из микшера. Пока отвод слушают, последние `TAP_LEN` кадров
-/// буфера (среднее по каналам, как сводит в моно анализатор) уходят в [`TAP`].
+/// Заполнить буфер звуковой карты из микшера. Пока отвод слушают, последние кадры буфера
+/// (среднее по каналам, как сводит в моно анализатор) уходят в кольцо [`TAP`].
 fn fill<T: SizedSample + FromSample<f32>>(data: &mut [T], mixer: &mut DynamicMixer<f32>, channels: usize) {
-    if !TAP.on.load(Ordering::Relaxed) {
+    if !TAP.wanted() {
         data.iter_mut().for_each(|d| *d = T::from_sample(hold_peak(mixer.next().unwrap_or(0.0))));
         return;
     }
-    let from = (data.len() / channels).saturating_sub(TAP_LEN);
-    let mut pos = TAP.pos.load(Ordering::Relaxed);
+    // Кольцу хватает последних RING кадров: более длинный буфер всё равно лёг бы в него только концом.
+    let from = (data.len() / channels).saturating_sub(RING);
     for (i, frame) in data.chunks_mut(channels).enumerate() {
         let mut sum = 0.0;
         for d in frame {
@@ -81,11 +122,9 @@ fn fill<T: SizedSample + FromSample<f32>>(data: &mut [T], mixer: &mut DynamicMix
             *d = T::from_sample(s);
         }
         if i >= from {
-            TAP.ring[pos].store((sum / channels as f32).to_bits(), Ordering::Relaxed);
-            pos = (pos + 1) % TAP_LEN;
+            TAP.push(sum / channels as f32);
         }
     }
-    TAP.pos.store(pos, Ordering::Relaxed);
     TAP.writes.fetch_add(1, Ordering::Relaxed);
 }
 
@@ -298,4 +337,48 @@ fn peak_hold_rounds_overs_instead_of_sitting_on_the_i16_rail() {
     let sample = |s: f32| (hold_peak(s) * 32768.0) as i16;
     assert!(sample(1.0) < sample(1.2));
     assert_eq!(sample(-1.2), -sample(1.2));
+}
+
+#[cfg(test)]
+mod tap_tests {
+    use super::*;
+
+    #[test]
+    fn window_keeps_the_last_ring_frames_in_order() {
+        let tap = Tap::new();
+        let pushed = RING as i32 * 2 + 5;
+        for i in 0..pushed {
+            tap.push(i as f32);
+        }
+        let (window, rate) = tap.window();
+        // Два полных оборота и хвост: в кольце только последние RING кадров, старые вперёд.
+        assert_eq!(window[0], (pushed - RING as i32) as f32);
+        assert_eq!(window[RING - 1], (pushed - 1) as f32);
+        assert!(window.windows(2).all(|w| w[0] < w[1]), "кадры идут по возрастанию");
+        assert_eq!(rate, 44_100);
+    }
+
+    #[test]
+    fn snapshot_still_hands_the_wave_its_last_32_frames() {
+        let tap = Tap::new();
+        for i in 0..300 {
+            tap.push(i as f32);
+        }
+        let (_, samples, _) = tap.snapshot();
+        assert_eq!(samples[0], (300 - TAP_LEN as i32) as f32);
+        assert_eq!(samples[TAP_LEN - 1], 299.0);
+    }
+
+    #[test]
+    fn spectrum_listener_keeps_the_tap_on_after_the_wave_is_gone() {
+        let tap = Tap::new();
+        assert!(!tap.wanted());
+        tap.listen_spectrum(true);
+        assert!(tap.wanted(), "анализатор один включает кольцо");
+        tap.listen(true);
+        tap.listen(false);
+        assert!(tap.wanted(), "пятно ушло со страницы, а спектр всё ещё слушает");
+        tap.listen_spectrum(false);
+        assert!(!tap.wanted());
+    }
 }
