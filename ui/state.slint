@@ -1,7 +1,7 @@
 // Общее состояние интерфейса (глобал App) и переводы (T).
 // Rust пишет сюда данные и подписывается на колбэки.
 
-import { Page, PlaylistCardAction, PlaylistCardState, ShortcutItem, TrackItem, DiskRow, AboutLine, PinItem, CardItem, ChartRow, HistRow, HistTab, LTab, LBlock, LyricLine, MenuEntry, WaveSettingGroup, WheelEntry, TopArtistItem, InfoLine, VibeRoomItem, PickItem, RadioItem, RadioGroup } from "models.slint";
+import { Page, PlaylistCardAction, PlaylistCardState, ShortcutItem, TrackItem, DiskRow, SpectrumBar, AboutLine, PinItem, CardItem, ChartRow, HistRow, HistTab, LTab, LBlock, LyricLine, MenuEntry, WaveSettingGroup, WheelEntry, TopArtistItem, InfoLine, VibeRoomItem, PickItem, RadioItem, RadioGroup } from "models.slint";
 
 // Перевод: русская строка → строка выбранного языка (словари оригинала, см. src/i18n.rs).
 // Чтение `lang` внутри t() привязывает текст к языку: при смене он пересчитывается.
@@ -242,6 +242,9 @@ export global App {
     // Страница волны показана; видимая часть холста долями его стороны.
     callback vibe-mount();
     callback vibe-crop(float, float, float, float);
+
+    // Спектр для ретро-плеера: уровни и пики столбиков, их наполняет поток анализатора.
+    in property <[SpectrumBar]> spectrum;
 
     // Текущий трек: подробности для плеера.
     in property <string> track-version;

@@ -37,6 +37,12 @@ export struct TrackItem {
     soon: bool,
 }
 
+// Столбик анализатора спектра ретро-плеера: уровень и пик, доли высоты.
+export struct SpectrumBar {
+    level: float,
+    peak: float,
+}
+
 // Заголовок «Диск N» («Сезон N» у подкаста) в списке альбома: место среди строк и текст.
 export struct DiskRow {
     slot: int,

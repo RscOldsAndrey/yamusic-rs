@@ -93,6 +93,7 @@ impl Ctx {
     }
 
     pub(super) fn sync_player(self: &Rc<Self>) {
+        self.sync_spectrum();
         let s = self.player.state();
         let ui = self.ui();
         let app = ui.global::<App>();

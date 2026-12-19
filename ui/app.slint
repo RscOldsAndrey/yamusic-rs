@@ -19,7 +19,7 @@ import { ShortcutsModal, OverviewModal, AboutModal, VibeInviteModal } from "moda
 import { TrackAboutModal } from "track_about.slint";
 import { TrackCard } from "track_card.slint";
 import { T, App, Dialogs } from "state.slint";
-import { Page, PickItem, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, ChartRow, LyricLine, MenuEntry, InfoLine, PlaylistCardAction, PlaylistCardState } from "models.slint";
+import { Page, PickItem, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, ChartRow, LyricLine, MenuEntry, InfoLine, PlaylistCardAction, PlaylistCardState, SpectrumBar } from "models.slint";
 import { LandingPage, ChartPage } from "landing.slint";
 import { HistoryPage } from "history.slint";
 import { Classic, ClassicComboPopup } from "classic_base.slint";
@@ -33,7 +33,7 @@ import { ClassicRadio, ClassicTune } from "classic_radio.slint";
 import { ClassicHome } from "classic_home.slint";
 import { ClassicArtist, ClassicSearch, ClassicItems, ClassicChart, ClassicGrid, ClassicQueue } from "classic_pages.slint";
 
-export { Theme, Icons, App, Classic, Dialogs, T, Page, PickItem, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, ChartRow, LyricLine, MenuEntry, InfoLine, PlaylistCardAction, PlaylistCardState }
+export { Theme, Icons, App, Classic, Dialogs, T, Page, PickItem, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, ChartRow, LyricLine, MenuEntry, InfoLine, PlaylistCardAction, PlaylistCardState, SpectrumBar }
 
 component CaptionButton inherits Rectangle {
     in property <int> kind; // 0 свернуть, 1 развернуть, 2 закрыть, 3 мини-плеер

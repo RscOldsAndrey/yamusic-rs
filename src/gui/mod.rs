@@ -16,6 +16,7 @@ mod player_ui;
 mod playlist_cards;
 mod scroll_memory;
 mod shell;
+mod spectrum;
 mod state;
 mod track_about;
 mod track_card;
@@ -30,6 +31,7 @@ use covers::{CoverModel, Images};
 use modals::music_dir;
 use shell::{apply_mode, load_assets, load_id_icons, notifier, Places, retry_assets, reveal, save_places, set_icons, start_updates};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
+use yamusic_core::audio::spectrum::BARS;
 use state::State;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -45,6 +47,9 @@ struct Ctx {
     tracks: Rc<VecModel<TrackItem>>,
     list_covers: RefCell<covers::Recent>,
     st: RefCell<State>,
+    /// Анализатор спектра ретро-плеера: включатель и столбики для `App.spectrum`.
+    spectrum: spectrum::Switch,
+    spectrum_rows: Rc<VecModel<SpectrumBar>>,
 }
 
 thread_local! {
@@ -195,7 +200,9 @@ pub fn run(start_hidden: bool, start_mini: bool) -> Result<(), slint::PlatformEr
     }
 
     let tracks = Rc::new(VecModel::<TrackItem>::default());
+    let spectrum_rows = Rc::new(VecModel::<SpectrumBar>::from(vec![SpectrumBar::default(); BARS]));
     let app = ui.global::<App>();
+    app.set_spectrum(ModelRc::from(spectrum_rows.clone()));
     app.set_tracks(ModelRc::from(tracks.clone()));
     app.set_version(env!("CARGO_PKG_VERSION").into());
     app.set_donate_shown(cfg.donate_hidden != env!("CARGO_PKG_VERSION"));
@@ -256,9 +263,24 @@ pub fn run(start_hidden: bool, start_mini: bool) -> Result<(), slint::PlatformEr
         images: Images::new(lite),
         tracks,
         list_covers: Default::default(),
+        spectrum: spectrum::Switch::default(),
+        spectrum_rows: spectrum_rows.clone(),
         st: RefCell::new(State::new(cfg, dark)),
     });
     CTX.with(|c| *c.borrow_mut() = Some(ctx.clone()));
+    {
+        // Поток спектра жив всегда, работает только при показанном окне ретро-плеера
+        // (включатель ставит sync_spectrum в sync_player).
+        let weak = ui.as_weak();
+        spectrum::spawn(ctx.spectrum.clone(), move |bars| {
+            let weak = weak.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if weak.upgrade().is_some() {
+                    with_ctx(|c| c.set_spectrum(&bars));
+                }
+            });
+        });
+    }
     if ctx.st.borrow().cfg.token.is_none() {
         ctx.login_start();
     } else {
