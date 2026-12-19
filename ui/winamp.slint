@@ -1,0 +1,321 @@
+// Ретро-плеер: компактное окно в компоновке классического Winamp — время, спектр, перемотка,
+// транспорт, эквалайзер и очередь, — в цветах и шрифте темы. Своих моделей и загрузчиков нет:
+// окно читает состояние основного интерфейса (он скрыт) и зовёт его колбэки.
+
+import { Theme } from "theme.slint";
+import { Icons, IconButton, BarButton } from "widgets.slint";
+import { CaptionBtn, PlayButton } from "compact.slint";
+import { T, App } from "state.slint";
+
+// Столбики спектра с пиками: уровни приходит потоком анализатора, окно только рисует.
+component SpectrumBars inherits Rectangle {
+    clip: true;
+    in property <brush> accent;
+    in property <brush> ink;
+    property <length> pitch: self.width / max(1, App.spectrum.length);
+    for b[i] in App.spectrum: Rectangle {
+        x: i * parent.pitch + 1px;
+        y: (1 - b.level) * parent.height;
+        width: parent.pitch - 2px;
+        height: b.level * parent.height;
+        border-radius: 1px;
+        background: root.accent;
+    }
+    for b[i] in App.spectrum: Rectangle {
+        x: i * parent.pitch + 1px;
+        y: (1 - b.peak) * parent.height;
+        width: parent.pitch - 2px;
+        height: 2px;
+        background: root.ink;
+    }
+}
+
+// Ползунок громкости: полоса, заполнение и ручка; клик, перетаскивание и колесо задают громкость.
+component VolumeSlider inherits Rectangle {
+    property <float> v: max(0, min(1, App.volume));
+    height: 24px;
+    Rectangle { y: 10px; height: 4px; border-radius: 2px; background: Theme.controls-color-secondary-default-enabled; }
+    Rectangle {
+        x: 0;
+        y: 10px;
+        width: parent.width * root.v;
+        height: 4px;
+        border-radius: 2px;
+        background: root.ink2;
+    }
+    Rectangle {
+        x: parent.width * root.v - 5px;
+        y: 7px;
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
+        background: ta.has-hover || ta.pressed ? root.accent : root.ink2;
+    }
+    in property <brush> accent;
+    in property <brush> ink2;
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                App.set-volume(max(0, min(1, self.mouse-x / self.width)));
+            }
+        }
+        moved => {
+            if self.pressed {
+                App.set-volume(max(0, min(1, self.mouse-x / self.width)));
+            }
+        }
+        scroll-event(e) => {
+            App.set-volume(App.wheel-volume(e.delta-y));
+            accept
+        }
+    }
+}
+
+export component WinampPlayer inherits Rectangle {
+    property <bool> on: App.has-track;
+    property <float> progress: App.duration > 0 ? App.position / App.duration : 0;
+    property <float> drag-progress: -1;
+    property <float> shown: drag-progress >= 0 ? drag-progress : progress;
+    property <brush> ink: Theme.controls-color-primary-text-enabled-variant;
+    property <brush> ink2: Theme.controls-color-primary-text-enabled;
+    property <brush> accent: Theme.controls-color-primary-default-enabled;
+
+    // Сетка по вертикали: строка заголовка, инфо-строка, спектр, перемотка, транспорт.
+    property <length> top: 26px;
+    property <length> spec-y: 68px;
+    property <length> spec-h: 40px;
+    property <length> seek-y: 120px;
+    // Низ транспортного ряда: ниже — эквалайзер (когда открыт) и очередь.
+    property <length> main-h: 176px;
+
+    background: Theme.background-color-primary-enabled-content;
+
+    // Строка заголовка: тянется за неё, двойной клик возвращает обычное окно. Справа — те же
+    // кнопки, что у плеера с листами: свернуть в строку, «поверх всех», окно, панель задач, закрыть.
+    TouchArea {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: root.top;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                App.drag-window();
+            }
+        }
+        double-clicked => { App.toggle-mini(); }
+        HorizontalLayout {
+            x: parent.width - self.width;
+            width: self.preferred-width;
+            height: parent.height;
+            spacing: 2px;
+            CaptionBtn { kind: 4; tip: T.t("Свернуть в строку воспроизведения"); clicked => { App.setting("mini-shade"); } }
+            CaptionBtn {
+                kind: 5;
+                active: App.always-on-top;
+                tip: App.always-on-top ? T.t("Поверх всех окон: включено") : T.t("Поверх всех окон: выключено");
+                clicked => { App.setting("mini-ontop"); }
+            }
+            CaptionBtn { kind: 3; tip: T.t("Обычное окно"); clicked => { App.toggle-mini(); } }
+            CaptionBtn { kind: 0; tip: T.t("Свернуть в панель задач"); clicked => { App.minimize(); } }
+            CaptionBtn { kind: 2; tip: T.t("Закрыть"); clicked => { App.close(); } }
+        }
+    }
+
+    // Инфо-строка: тянется за любое место, двойной клик возвращает обычное окно, колесо мыши — громкость.
+    TouchArea {
+        x: 0;
+        y: root.top;
+        width: parent.width;
+        height: root.spec-y - root.top;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                App.drag-window();
+            }
+        }
+        double-clicked => { App.toggle-mini(); }
+        scroll-event(e) => {
+            App.set-volume(max(0, min(1, App.volume + (e.delta-y > 0 ? 0.05 : -0.05))));
+            accept
+        }
+        Text {
+            x: 12px;
+            y: 4px;
+            width: parent.width - self.x - 108px;
+            height: 20px;
+            text: root.on ? App.title : App.app-name;
+            overflow: elide;
+            font-size: Theme.font-size-label-l;
+            font-weight: 700;
+            color: root.ink;
+        }
+        Text {
+            x: 12px;
+            y: 24px;
+            width: parent.width - self.x - 108px;
+            height: 16px;
+            text: root.on ? App.artists : "";
+            overflow: elide;
+            font-size: Theme.font-size-label-xs;
+            color: root.ink2;
+        }
+        // Дисплей времени: прошедшее крупно, под ним оставшееся и формат — как строка битрейта.
+        Text {
+            x: parent.width - 12px - self.width;
+            y: 1px;
+            width: 96px;
+            height: 24px;
+            text: root.on ? App.format-time(App.position) : "0:00";
+            horizontal-alignment: right;
+            font-size: Theme.font-size-headline-xs;
+            font-weight: 700;
+            color: root.accent;
+        }
+        Text {
+            x: parent.width - 12px - self.width;
+            y: 26px;
+            width: 96px;
+            height: 14px;
+            text: root.on ? "-" + App.format-time(max(0, App.duration - App.position)) + "  " + App.track-format : "";
+            horizontal-alignment: right;
+            font-size: Theme.font-size-label-xs;
+            color: root.ink2;
+        }
+    }
+
+    SpectrumBars {
+        x: 12px;
+        y: root.spec-y;
+        width: parent.width - 24px;
+        height: root.spec-h;
+        accent: root.accent;
+        ink: root.ink2;
+    }
+
+    // Перемотка: полоса с ручкой; справа «нравится» и меню трека.
+    Rectangle {
+        x: 12px;
+        y: root.seek-y;
+        width: parent.width - self.x - 92px;
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.controls-color-secondary-default-enabled;
+        Rectangle {
+            x: 0;
+            width: root.on ? parent.width * root.shown : 0;
+            height: 6px;
+            border-radius: 3px;
+            background: root.accent;
+        }
+        Rectangle {
+            x: (parent.width - self.width) * root.shown;
+            y: -3px;
+            width: 12px;
+            height: 12px;
+            border-radius: 6px;
+            background: root.accent;
+        }
+    }
+    TouchArea {
+        x: 12px;
+        y: root.seek-y - 8px;
+        width: parent.width - self.x - 92px;
+        height: 22px;
+        enabled: root.on;
+        mouse-cursor: MouseCursor.pointer;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.drag-progress = max(0, min(1, self.mouse-x / self.width));
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.drag-progress >= 0 {
+                App.seek(root.drag-progress * App.duration);
+                root.drag-progress = -1;
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.drag-progress = max(0, min(1, self.mouse-x / self.width));
+            }
+        }
+    }
+    IconButton {
+        x: parent.width - 76px;
+        y: root.seek-y - 13px;
+        icon: App.liked ? Icons.liked : Icons.like;
+        enabled: root.on;
+        tint: root.ink;
+        clicked => { App.like(); }
+    }
+    IconButton {
+        x: parent.width - 44px;
+        y: root.seek-y - 13px;
+        icon: Icons.more;
+        tint: root.ink;
+        clicked => { App.open-track-menu(self.absolute-position.x + 32px, self.absolute-position.y); }
+    }
+
+    // Транспорт: назад, play/pause, вперёд, перемешать, повтор; справа громкость и кнопка эквалайзера.
+    IconButton {
+        x: 8px;
+        y: 138px;
+        icon: Icons.prev-small;
+        enabled: root.on && App.can-prev;
+        tint: root.ink;
+        clicked => { App.prev(); }
+    }
+    PlayButton {
+        x: 40px;
+        y: 132px;
+        icon: App.playing ? Icons.pause-filled : Icons.play-filled;
+        clicked => { App.play-pause(); }
+    }
+    IconButton {
+        x: 84px;
+        y: 138px;
+        icon: Icons.next-small;
+        enabled: root.on;
+        tint: root.ink;
+        clicked => { App.next(); }
+    }
+    BarButton {
+        x: 118px;
+        y: 138px;
+        icon: Icons.shuffle;
+        enabled: root.on && !App.is-wave && !App.nonmusic;
+        active: App.shuffle;
+        ink: root.ink;
+        ink-hover: root.ink2;
+        ink-off: Theme.controls-color-primary-default-disabled;
+        tip: T.t("Перемешать");
+        clicked => { App.toggle-shuffle(); }
+    }
+    BarButton {
+        x: 150px;
+        y: 138px;
+        icon: App.repeat == 2 ? Icons.repeat-one : Icons.repeat;
+        enabled: root.on && !App.nonmusic;
+        active: App.repeat > 0;
+        ink: root.ink;
+        ink-hover: root.ink2;
+        ink-off: Theme.controls-color-primary-default-disabled;
+        tip: App.repeat == 2 ? T.t("Повтор трека") : T.t("Повтор");
+        clicked => { App.cycle-repeat(); }
+    }
+    VolumeSlider {
+        // Левый край зафиксирован за транспортом; окно шире — ползунок длиннее.
+        x: 186px;
+        y: 142px;
+        width: parent.width - 268px;
+        accent: root.accent;
+        ink2: root.ink2;
+    }
+    BarButton {
+        x: parent.width - 76px;
+        y: 138px;
+        icon: App.volume <= 0 ? Icons.volume-off : Icons.volume;
+        scroll-volume: true;
+        ink: root.ink;
+        ink-hover: root.ink2;
+        clicked => { App.toggle-mute(); }
+    }
+}

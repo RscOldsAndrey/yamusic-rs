@@ -605,7 +605,7 @@ export component SettingsPage inherits Rectangle {
                 ModeOption {
                     title: T.t("Карточка");
                     desc: T.t("Плашка с названием и громкостью");
-                    selected: App.mini-style != "strip";
+                    selected: App.mini-style == "card";
                     clicked => { App.setting("mini-style:card"); }
                 }
                 ModeOption {
@@ -619,6 +619,12 @@ export component SettingsPage inherits Rectangle {
                     desc: T.t("Компактное окно с плейлистами, альбомами и исполнителями");
                     selected: App.mini-style == "list";
                     clicked => { App.setting("mini-style:list"); }
+                }
+                ModeOption {
+                    title: T.t("Ретро-плеер");
+                    desc: T.t("Компактное окно с спектром и очередью воспроизведения");
+                    selected: App.mini-style == "winamp";
+                    clicked => { App.setting("mini-style:winamp"); }
                 }
             }
             if App.hidden-blocks != "": SettingItem {

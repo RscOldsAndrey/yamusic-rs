@@ -1,11 +1,12 @@
 //! Мини-режим окна: виды «карточка», «полоска» и «плеер с листами», размеры окна для каждого.
 
 /// Размеры окна в CSS-пикселях для вида мини-панели. f32 — единица длины Slint и winit.
-/// `shaded` относится только к плееру с листами: свёрнутый, он занимает строку воспроизведения.
+/// `shaded` относится к плееру с листами и ретро-плееру: свёрнутые, они занимают строку воспроизведения.
 pub fn window_size(style: &str, shaded: bool) -> (f32, f32) {
     match (style, shaded) {
         ("list", false) => (360.0, 520.0),
-        ("strip", _) | ("list", true) => (220.0, 40.0),
+        ("winamp", false) => (360.0, 440.0),
+        ("strip", _) | ("list", true) | ("winamp", true) => (220.0, 40.0),
         _ => (400.0, 88.0),
     }
 }
@@ -14,7 +15,8 @@ pub fn window_size(style: &str, shaded: bool) -> (f32, f32) {
 pub fn min_window_size(style: &str, shaded: bool) -> (f32, f32) {
     match (style, shaded) {
         ("list", false) => (320.0, 400.0),
-        ("strip", _) | ("list", true) => (220.0, 40.0),
+        ("winamp", false) => (320.0, 240.0),
+        ("strip", _) | ("list", true) | ("winamp", true) => (220.0, 40.0),
         _ => (320.0, 88.0),
     }
 }
@@ -54,6 +56,21 @@ mod tests {
         // Свёрнутый плеер с листами занимает строку воспроизведения — как вид «полоска».
         assert_eq!(window_size("list", true), (220.0, 40.0));
         assert_eq!(min_window_size("list", true), (220.0, 40.0));
+    }
+
+    #[test]
+    fn winamp_is_360_by_440_and_resizable() {
+        // Ретро-плеер: строка заголовка, инфо-строка, спектр, перемотка и транспорт;
+        // ниже он дорастает плейлистом. Тянуть можно, но так, чтобы содержимое не сжалось.
+        assert_eq!(window_size("winamp", false), (360.0, 440.0));
+        assert_eq!(min_window_size("winamp", false), (320.0, 240.0));
+    }
+
+    #[test]
+    fn shaded_winamp_is_the_strip() {
+        // Свёрнутый ретро-плеер — та же строка воспроизведения, что и у остальных видов.
+        assert_eq!(window_size("winamp", true), (220.0, 40.0));
+        assert_eq!(min_window_size("winamp", true), (220.0, 40.0));
     }
 
     #[test]

@@ -353,7 +353,7 @@ impl Ctx {
                 }
                 cfg.save();
             }
-            "mini-style:card" | "mini-style:strip" | "mini-style:list" => {
+            "mini-style:card" | "mini-style:strip" | "mini-style:list" | "mini-style:winamp" => {
                 let style = id.strip_prefix("mini-style:").unwrap_or("card");
                 app.set_mini_style(style.into());
                 {

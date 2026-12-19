@@ -9,7 +9,7 @@ import { T, App } from "state.slint";
 import { Page, TrackItem } from "models.slint";
 
 // Кнопка воспроизведения: круглая, цветом акцента — читается и в светлой, и в тёмной теме.
-component PlayButton inherits Rectangle {
+export component PlayButton inherits Rectangle {
     in property <image> icon;
     callback clicked;
     width: 44px;
@@ -103,7 +103,7 @@ component TrackList inherits Rectangle {
 
 // Кнопка строки заголовка: 0 свернуть в панель задач, 2 закрыть, 3 обычное окно,
 // 4 свернуть в строку воспроизведения, 5 поверх всех окон.
-component CaptionBtn inherits Rectangle {
+export component CaptionBtn inherits Rectangle {
     in property <int> kind;
     in property <bool> active;
     in property <string> tip;
