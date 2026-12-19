@@ -6,6 +6,7 @@ import { Theme } from "theme.slint";
 import { Icons, IconButton, BarButton } from "widgets.slint";
 import { CaptionBtn, PlayButton } from "compact.slint";
 import { T, App } from "state.slint";
+import { TrackItem } from "models.slint";
 
 // Столбики спектра с пиками: уровни приходит потоком анализатора, окно только рисует.
 component SpectrumBars inherits Rectangle {
@@ -317,5 +318,61 @@ export component WinampPlayer inherits Rectangle {
         ink: root.ink;
         ink-hover: root.ink2;
         clicked => { App.toggle-mute(); }
+    }
+
+    // Плейлист: «Сейчас играет» подсвечена, ниже очередь плотными строками — только текст:
+    // номер, название — исполнитель, время; обложек нет. Виртуализация на Flickable —
+    // в памяти окно видимых строк, как в TrackList.
+    property <length> row-h: 26px;
+    Flickable {
+        x: 0;
+        y: root.main-h;
+        width: parent.width;
+        height: parent.height - root.main-h;
+        mouse-drag-pan-enabled: false;
+        property <int> total: 1 + App.queue.length;
+        property <int> first: max(0, floor(-self.content-y / root.row-h) - 2);
+        property <int> count: max(0, min(total - self.first, ceil(self.height / root.row-h) + 4));
+        content-height: total * root.row-h;
+        for r in count: row := Rectangle {
+            property <int> i: first + r;
+            property <bool> cur: self.i == 0;
+            property <TrackItem> it: cur ? { title: App.title, version: App.track-version, artists: App.artists, duration: App.format-time(App.duration) } : App.queue[self.i - 1];
+            x: 0;
+            y: self.i * root.row-h;
+            width: parent.width;
+            height: root.row-h;
+            background: ta.has-hover ? Theme.controls-color-secondary-default-hovered : transparent;
+            ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { row.cur ? App.play-pause() : App.jump-queue(row.i - 1); }
+            }
+            Text {
+                x: 8px;
+                width: 22px;
+                text: row.cur ? ">" : (row.i < 10 ? "0" : "") + "\{row.i}";
+                font-size: Theme.font-size-label-xs;
+                color: row.cur ? root.accent : root.ink2;
+                vertical-alignment: center;
+            }
+            Text {
+                x: 32px;
+                width: parent.width - self.x - 56px;
+                text: row.it.artists == "" ? row.it.title : row.it.title + " — " + row.it.artists;
+                overflow: elide;
+                font-size: Theme.font-size-label-s;
+                color: row.cur ? root.accent : root.ink2;
+                vertical-alignment: center;
+            }
+            Text {
+                x: parent.width - 48px;
+                width: 40px;
+                text: row.it.duration;
+                horizontal-alignment: right;
+                font-size: Theme.font-size-label-xs;
+                color: row.cur ? root.accent : root.ink2;
+                vertical-alignment: center;
+            }
+        }
     }
 }
