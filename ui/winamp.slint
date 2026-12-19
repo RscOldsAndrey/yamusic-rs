@@ -5,6 +5,8 @@
 import { Theme } from "theme.slint";
 import { Icons, IconButton, BarButton } from "widgets.slint";
 import { CaptionBtn, PlayButton } from "compact.slint";
+import { EqSlider } from "popups.slint";
+import { CIcons } from "classic_base.slint";
 import { T, App } from "state.slint";
 import { TrackItem } from "models.slint";
 
@@ -311,6 +313,19 @@ export component WinampPlayer inherits Rectangle {
         ink2: root.ink2;
     }
     BarButton {
+        x: parent.width - 108px;
+        y: 138px;
+        icon: CIcons.equalizer;
+        active: App.eq-open;
+        ink: root.ink;
+        ink-hover: root.ink2;
+        tip: T.t("Настройки звука");
+        clicked => {
+            App.eq-open = !App.eq-open;
+            App.grow-mini((App.eq-open ? root.eq-h : -root.eq-h) / 1px);
+        }
+    }
+    BarButton {
         x: parent.width - 76px;
         y: 138px;
         icon: App.volume <= 0 ? Icons.volume-off : Icons.volume;
@@ -320,13 +335,79 @@ export component WinampPlayer inherits Rectangle {
         clicked => { App.toggle-mute(); }
     }
 
+    // Эквалайзер: панель раскрывается под транспортом анимацией высоты, окно вырастает
+    // на её высоту (grow-mini) и сворачивается обратно.
+    property <length> eq-h: 190px;
+    Rectangle {
+        x: 0;
+        y: root.main-h;
+        width: parent.width;
+        height: App.eq-open ? root.eq-h : 0;
+        clip: true;
+        opacity: App.eq-open ? 1 : 0;
+        animate height, opacity { duration: App.motion ? 200ms : 0ms; }
+        Text {
+            x: 12px;
+            y: 6px;
+            text: T.t("Эквалайзер");
+            font-size: Theme.font-size-label-s;
+            font-weight: 700;
+            color: root.ink;
+            vertical-alignment: center;
+        }
+        BarButton {
+            x: parent.width - 40px;
+            y: 2px;
+            icon: CIcons.equalizer;
+            active: App.eq-on;
+            ink: root.ink;
+            tip: App.eq-on ? T.t("Эквалайзер: включен") : T.t("Эквалайзер: выключен");
+            clicked => { App.eq-toggle(); }
+        }
+        HorizontalLayout {
+            x: 12px;
+            y: 34px;
+            width: parent.width - 24px;
+            height: 18px;
+            spacing: 10px;
+            for p[i] in App.eq-presets: Text {
+                text: p;
+                font-size: Theme.font-size-label-xs;
+                color: App.eq-preset == i ? root.accent : root.ink2;
+                vertical-alignment: center;
+                TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { App.eq-select-preset(i); }
+                }
+            }
+        }
+        // Предусилитель и 10 полос; выключенный эквалайзер — полосы не двигаются.
+        EqSlider {
+            x: 12px;
+            y: 46px;
+            min-value: 0.5;
+            max-value: 1.5;
+            reset-value: 1.0;
+            value: App.eq-preamp;
+            enabled: App.eq-on;
+            changed(v) => { App.eq-set-preamp(v); }
+        }
+        for g[i] in App.eq-gains: EqSlider {
+            x: 44px + i * 27px;
+            y: 46px;
+            value: g;
+            enabled: App.eq-on;
+            changed(v) => { App.eq-set-band(i, v); }
+        }
+    }
+
     // Плейлист: «Сейчас играет» подсвечена, ниже очередь плотными строками — только текст:
     // номер, название — исполнитель, время; обложек нет. Виртуализация на Flickable —
     // в памяти окно видимых строк, как в TrackList.
     property <length> row-h: 26px;
     Flickable {
         x: 0;
-        y: root.main-h;
+        y: root.main-h + (App.eq-open ? root.eq-h : 0px);
         width: parent.width;
         height: parent.height - root.main-h;
         mouse-drag-pan-enabled: false;

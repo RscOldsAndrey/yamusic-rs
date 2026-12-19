@@ -651,6 +651,8 @@ export global App {
     // Мини-панель поверх всех окон: выключается кнопкой в шапке плеера с листами.
     in-out property <bool> always-on-top: true;
     callback toggle-mini();
+    // Ретро-плеер раскрывает эквалайзер: окно вырастает на высоту панели (или сворачивается).
+    callback grow-mini(float);
     callback close();
 
     pure callback format-time(float) -> string;

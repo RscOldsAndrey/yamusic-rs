@@ -140,6 +140,43 @@ impl Ctx {
         }
     }
 
+    /// Ретро-плеер раскрывает эквалайзер: окно вырастает на высоту панели и сворачивается
+    /// обратно. Меняется только высота, не ниже минимума вида из mini.rs.
+    fn grow_mini(&self, delta: f32) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        if !app.get_mini() || app.get_classic() {
+            return;
+        }
+        let min = {
+            let st = self.st.borrow();
+            super::mini::min_window_size(&st.cfg.mini_style, st.cfg.mini_shaded)
+        };
+        let w = ui.window();
+        let scale = w.scale_factor();
+        let size = w.size();
+        // Целевая высота считается один раз: повтор ниже ставит её заново, а не прибавляет
+        // дельту к уже выросшему окну — иначе прирост применялся бы дважды.
+        let h = (size.height as f32 / scale + delta).max(min.1);
+        let wide = size.width as f32 / scale;
+        // Ограничение через winit, как в toggle-mini: Windows иначе не даст ужать окно.
+        w.with_winit_window(|ww| {
+            ww.set_min_inner_size(Some(winit::dpi::LogicalSize::new(min.0, min.1)));
+        });
+        w.set_size(slint::LogicalSize::new(wide, h));
+        // Композитор на Linux возвращает прежний размер уже после запроса — повторяем, как в fit_mini_window.
+        #[cfg(target_os = "linux")]
+        {
+            let weak = ui.as_weak();
+            Timer::single_shot(Duration::from_millis(150), move || {
+                let Some(ui) = weak.upgrade() else { return };
+                if ui.global::<App>().get_mini() {
+                    ui.window().set_size(slint::LogicalSize::new(wide, h));
+                }
+            });
+        }
+    }
+
     /// Токен живёт около года: за месяц до конца продлеваем его в фоне.
     pub(super) fn refresh_token_if_needed(self: &Rc<Self>) {
         let (refresh, expires) = {
@@ -538,6 +575,7 @@ impl Ctx {
 pub(super) fn bind(app: &App) {
     app.on_account_action(|id| with_ctx(|c| c.account_action(&id)));
     app.on_setting(|id| with_ctx(|c| c.setting(&id)));
+    app.on_grow_mini(|d| with_ctx(|c| c.grow_mini(d)));
     app.on_login_start(|| with_ctx(|c| c.login_start()));
     app.on_login_open(|| sys::open_url("https://ya.ru/device"));
     app.on_login_copy(|| {
