@@ -13,10 +13,10 @@ default-members = [".", "crates/core"]
 exclude = ["android"]
 
 [dependencies]
-yamusic-core = { path = "crates/core", features = ["socks"] }
+yamusic-core = { path = "crates/core" }
 skia-safe = { version = "0.157.0", default-features = false }
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-skia", "unstable-fontique-012", "unstable-winit-030"] }
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "rustls-tls-native-roots", "gzip", "socks"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "rustls-tls-native-roots", "gzip"] }
 serde_json = "1"
 sha2 = "0.10"
 base64 = "0.22"
@@ -72,6 +72,9 @@ async-io = "2"
 futures-lite = "2"
 # Токен в связке ключей (GNOME Keyring, KWallet) через тот же zbus.
 secret-service = { version = "5.2", default-features = false, features = ["rt-async-io-crypto-rust"] }
+# Поле `input` в WM_HINTS: мини-панель не отбирает фокус клавиатуры. winit не даёт менять
+# hint после создания окна — правим свойство напрямую.
+x11rb = "0.13"
 # Системный трей StatusNotifierItem через тот же zbus 5 + async-io, без GTK.
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
 

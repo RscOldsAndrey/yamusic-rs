@@ -50,5 +50,7 @@ fn main() -> Result<(), slint::PlatformError> {
     platform::update::cleanup();
     platform::sys::refresh_autostart();
     let start_hidden = std::env::args().any(|a| a == "--tray");
-    gui::run(start_hidden)
+    // Сразу мини-панелью того вида, что выбран в настройках: например, плеером с листами.
+    let start_mini = std::env::args().any(|a| a == "--mini");
+    gui::run(start_hidden, start_mini)
 }

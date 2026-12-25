@@ -80,12 +80,37 @@ pub struct Config {
     pub window_pos: Option<[i32; 2]>,
     pub window_size: Option<[u32; 2]>,
     pub window_maximized: bool,
+    /// Вид мини-панели: card — карточка 400×88, strip — полоска 220×40, list — плеер с листами.
+    pub mini_style: String,
+    /// Плеер с листами свёрнут в строку воспроизведения.
+    pub mini_shaded: bool,
+    /// Мини-панель поверх всех окон.
+    pub mini_ontop: bool,
     /// Место мини-плеера при выходе.
     pub mini_pos: Option<[i32; 2]>,
     /// Размер мини-режима в классическом интерфейсе.
     pub mini_size: Option<[u32; 2]>,
     /// Горячие клавиши, которые поменял пользователь: действие → клавиши по ячейкам, "" — пусто.
     pub hotkeys: std::collections::BTreeMap<String, Vec<String>>,
+    /// Переопределения оформления поверх темы: акцент, плотность, размер шрифта.
+    pub style: StyleCfg,
+}
+
+/// Пустые переопределения = текущий вид без изменений: вёрстка байт в байт как в теме.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct StyleCfg {
+    /// Акцент кнопок в hex (#RRGGBB); пусто — цвета темы без изменений.
+    pub accent: String,
+    /// Плотность: множитель отступов и скруглений (1.0 — как есть).
+    pub density: f32,
+    /// Размер шрифта: множитель базовых 16px (1.0 — как есть).
+    pub font_scale: f32,
+}
+
+impl Default for StyleCfg {
+    fn default() -> Self {
+        StyleCfg { accent: String::new(), density: 1.0, font_scale: 1.0 }
+    }
 }
 
 /// Блок запоминается по id из скелета: он постоянный («recommended_playlists»), а заголовок
@@ -137,9 +162,13 @@ impl Default for Config {
             window_pos: None,
             window_size: None,
             window_maximized: false,
+            mini_style: "card".into(),
+            mini_shaded: false,
+            mini_ontop: true,
             mini_pos: None,
             mini_size: None,
             hotkeys: Default::default(),
+            style: StyleCfg::default(),
         }
     }
 }
@@ -383,4 +412,74 @@ fn bad_value_resets_only_itself() {
     assert_eq!(c.crossfade_secs, 6);
     assert_eq!(c.volume, Config::default().volume);
     assert_eq!(c.eq_gains, Config::default().eq_gains);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mini_style_default_card() {
+        // По умолчанию прежний вид мини-плеера: обновление не меняет поведение.
+        assert_eq!(Config::default().mini_style, "card");
+    }
+
+    #[test]
+    fn mini_style_roundtrip() {
+        let c = Config { mini_style: "strip".into(), ..Config::default() };
+        let s = serde_json::to_string(&c).unwrap();
+        let back = Config::parse(&s).unwrap();
+        assert_eq!(back.mini_style, "strip");
+    }
+
+    #[test]
+    fn mini_window_defaults() {
+        // Плеер с листами открывается развёрнутым, мини-панель — поверх всех окон.
+        let c = Config::default();
+        assert!(!c.mini_shaded);
+        assert!(c.mini_ontop);
+    }
+
+    #[test]
+    fn mini_window_roundtrip() {
+        let c = Config { mini_shaded: true, mini_ontop: false, ..Config::default() };
+        let back = Config::parse(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert!(back.mini_shaded && !back.mini_ontop);
+        // Конфиг без новых полей читается с прежними значениями.
+        let old = Config::parse("{}").unwrap();
+        assert!(!old.mini_shaded && old.mini_ontop);
+    }
+
+    #[test]
+    fn config_without_style_loads_as_card() {
+        // У конфигов до появления настройки поля нет: читается как прежний вид.
+        let back = Config::parse("{}").unwrap();
+        assert_eq!(back.mini_style, "card");
+    }
+
+    #[test]
+    fn style_default_is_current_look() {
+        // Пустые переопределения = вёрстка байт в байт как сейчас.
+        let s = Config::default().style;
+        assert_eq!(s.accent, "");
+        assert_eq!(s.density, 1.0);
+        assert_eq!(s.font_scale, 1.0);
+    }
+
+    #[test]
+    fn style_roundtrip() {
+        let want = StyleCfg { accent: "#7c5cff".into(), density: 0.85, font_scale: 1.15 };
+        let c = Config { style: want.clone(), ..Config::default() };
+        let back = Config::parse(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back.style, want);
+    }
+
+    #[test]
+    fn config_without_style_loads_with_defaults() {
+        // Конфиги до появления секции style читаются как «текущий вид».
+        let back = Config::parse("{}").unwrap();
+        assert_eq!(back.style.accent, "");
+        assert_eq!(back.style.density, 1.0);
+        assert_eq!(back.style.font_scale, 1.0);
+    }
 }

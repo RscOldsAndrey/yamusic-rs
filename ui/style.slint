@@ -1,0 +1,12 @@
+// Переопределения оформления поверх темы. Пустые значения (transparent/1.0) — вид как в теме,
+// поэтому при них вёрстка байт в байт не меняется.
+export global Style {
+    in property <color> accent: transparent;
+    in property <float> radius-scale: 1.0;
+    in property <float> density-scale: 1.0;
+    in property <float> font-scale: 1.0;
+    // Один акцент на все первичные контролы: переопределение подменяет fallback, иначе цвет темы.
+    public pure function accent-or(fallback: color) -> color {
+        return accent == transparent ? fallback : accent;
+    }
+}

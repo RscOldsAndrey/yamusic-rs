@@ -275,6 +275,14 @@ impl Api {
         Ok((pl, tracks))
     }
 
+    /// Название плейлиста без треков: у восстановления сессии (Ynison) есть только id,
+    /// а челка волны с пустым заголовком схлопывается в тёмный кружок без текста.
+    pub fn playlist_title(&self, uid_kind: &str) -> Res<String> {
+        let (uid, kind) = uid_kind.split_once(':').ok_or("плейлист без uid:kind")?;
+        let v = self.get(&format!("/users/{uid}/playlists/{kind}"), &[("rich-tracks", "false")])?;
+        parse_playlist(&v).map(|p| p.title).ok_or("нет данных о плейлисте".into())
+    }
+
     pub fn playlists(&self, uid: &str) -> Res<Vec<Playlist>> {
         let v = self.get(&format!("/users/{uid}/playlists/list"), &[])?;
         Ok(v.as_array().map(|a| a.iter().filter_map(parse_playlist).collect()).unwrap_or_default())

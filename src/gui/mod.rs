@@ -8,6 +8,7 @@ mod covers;
 mod fullscreen;
 mod keys;
 mod menus;
+mod mini;
 mod modals;
 mod nav;
 mod pages;
@@ -16,6 +17,7 @@ mod playlist_cards;
 mod scroll_memory;
 mod shell;
 mod state;
+mod style;
 mod track_about;
 mod track_card;
 mod wheel;
@@ -44,6 +46,10 @@ struct Ctx {
     tracks: Rc<VecModel<TrackItem>>,
     list_covers: RefCell<covers::Recent>,
     st: RefCell<State>,
+    /// Токен обновления при отказе сервера пробуют один раз за сессию. Флаг ставится на время
+    /// попытки: статус плеера остаётся «отказ», и без флага повторная проверка сотрёт токен
+    /// раньше, чем станет известен результат.
+    reauth: Cell<bool>,
 }
 
 thread_local! {
@@ -153,7 +159,7 @@ impl Ctx {
     }
 }
 
-pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
+pub fn run(start_hidden: bool, start_mini: bool) -> Result<(), slint::PlatformError> {
     // Настроек ещё нет — первый запуск: язык берём из языков системы, как оригинал. Дальше
     // он сохраняется вместе с остальными настройками и уже не меняется сам.
     let first_run = !yamusic_core::config::dir().join("config.json").exists();
@@ -210,6 +216,10 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     ui.global::<T>().set_lang(cfg.lang.clone().into());
     ui.global::<T>().on_tr(|s: SharedString| SharedString::from(crate::i18n::tr(s.as_str())));
     app.set_nav_collapsed(cfg.navbar_collapsed);
+    app.set_mini_style(cfg.mini_style.clone().into());
+    app.set_mini_shaded(cfg.mini_shaded);
+    app.set_always_on_top(cfg.mini_ontop);
+    style::apply(&ui, &cfg.style);
     app.set_hide_nav_trends(cfg.hide_nav_trends);
     app.set_hide_nav_concerts(cfg.hide_nav_concerts);
     app.set_hide_nav_nonmusic(cfg.hide_nav_nonmusic);
@@ -258,12 +268,24 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         tracks,
         list_covers: Default::default(),
         st: RefCell::new(State::new(cfg, dark)),
+        reauth: Cell::new(false),
     });
     CTX.with(|c| *c.borrow_mut() = Some(ctx.clone()));
-    if ctx.st.borrow().cfg.token.is_none() {
-        ctx.login_start();
-    } else {
-        ctx.refresh_token_if_needed();
+    let (has_token, has_refresh) = {
+        let st = ctx.st.borrow();
+        (st.cfg.token.is_some(), st.cfg.refresh_token.is_some())
+    };
+    use yamusic_core::api::auth::{start_action, Start};
+    match start_action(has_token, has_refresh) {
+        Start::Ready => ctx.refresh_token_if_needed(),
+        // Ссылка на токен входа потеряна, а токен обновления цел: вход восстанавливается без кода.
+        Start::Refresh => ctx.restore_token(),
+        Start::Login => {
+            // Иначе в журнале не видно, почему при старте показан экран входа: токена не было,
+            // а не отвергнут сервером (тот случай движок записывает сам).
+            log("сохранённого токена нет — экран входа");
+            ctx.login_start();
+        }
     }
 
     player_ui::bind(&app, &player);
@@ -284,6 +306,15 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
 
     if !start_hidden || !crate::platform::tray_active() {
         reveal(&ui);
+    }
+    if start_mini {
+        // Окно сначала встаёт в сохранённые место и размер — их мини-режим и запомнит как обычные.
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(300), move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<App>().invoke_toggle_mini();
+            }
+        });
     }
     slint::run_event_loop_until_quit()?;
     player.leave();

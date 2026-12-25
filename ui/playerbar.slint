@@ -403,3 +403,72 @@ export component MiniPlayer inherits Rectangle {
         }
     }
 }
+
+// Мини-полоска: узкая плашка только с управлением воспроизведением. Витрины в ней нет —
+// отображать нечего, ничего не фильтруется. Раскладка от краёв окна: полоска тянется и шире 220.
+export component MiniStrip inherits Rectangle {
+    property <bool> on: App.has-track;
+    // Строка — свёрнутый плеер с листами: двойной клик и кнопка возвращают его, а не обычное окно.
+    in property <bool> expandable: false;
+    background: on ? App.tint : Theme.background-color-primary-enabled-player;
+    animate background { duration: App.motion ? Theme.duration-transition : 0ms; }
+
+    ta := TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                App.drag-window();
+            }
+        }
+        // Двойной клик возвращает обычное окно, как у плашки-карточки; у свёрнутого плеера с
+        // листами — разворачивает его.
+        double-clicked => {
+            if root.expandable {
+                App.setting("mini-shade");
+            } else {
+                App.toggle-mini();
+            }
+        }
+        // Колёсико над полоской меняет громкость, как над карточкой.
+        scroll-event(e) => {
+            App.set-volume(max(0, min(1, App.volume + (e.delta-y > 0 ? 0.05 : -0.05))));
+            accept
+        }
+
+        if on: Rectangle {
+            x: 0;
+            y: parent.height - 2px;
+            width: App.duration > 0 ? parent.width * App.position / App.duration : 0;
+            height: 2px;
+            background: Theme.controls-color-primary-default-enabled;
+        }
+        if on: Cover {
+            x: 4px;
+            y: 4px;
+            width: 32px;
+            height: 32px;
+            radius: Theme.radius-size-s;
+            background: #ffffff14;
+            source: App.cover;
+        }
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 28px;
+            height: 28px;
+            Icon {
+                source: App.playing ? Icons.pause-filled : Icons.play-filled;
+                size: 28px;
+                colorize: play-ta.has-hover ? Theme.controls-color-primary-default-hovered : Theme.controls-color-primary-default-enabled;
+            }
+            play-ta := TouchArea { enabled: on; mouse-cursor: MouseCursor.pointer; clicked => { App.play-pause(); } }
+        }
+        BarButton { x: parent.width - 36px; y: 4px; icon: Icons.next-small; icon-size: 20px; enabled: on; clicked => { App.next(); } }
+        if expandable: BarButton {
+            x: 50px;
+            y: 4px;
+            icon: Icons.queue;
+            icon-size: 18px;
+            clicked => { App.setting("mini-shade"); }
+        }
+    }
+}

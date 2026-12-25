@@ -648,6 +648,12 @@ export global App {
     in-out property <length> tip-x;
     in-out property <length> tip-y;
     in-out property <bool> tip-above;
+    // Вид мини-панели: card — карточка, strip — полоска, list — плеер с листами.
+    in property <string> mini-style: "card";
+    // Плеер с листами свёрнут в строку воспроизведения.
+    in property <bool> mini-shaded: false;
+    // Мини-панель поверх всех окон: выключается кнопкой в шапке плеера с листами.
+    in-out property <bool> always-on-top: true;
     callback toggle-mini();
     callback close();
 

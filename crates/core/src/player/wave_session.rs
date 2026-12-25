@@ -164,7 +164,16 @@ pub(super) fn resolve_playing(api: &Api, p: Playing) -> Res<Option<Resume>> {
             };
             Source::Seed { station: entity.clone(), header, title }
         }
-        "PLAYLIST" => Source::List { kind: ListKind::Playlist, title: String::new(), id: entity },
+        // Ynison даёт только id. «Мне нравится» — служебный плейлист kind 3; остальным
+        // название добираем по id, иначе челка волны рисуется пустой — тёмный кружок без текста.
+        "PLAYLIST" if entity.ends_with(":3") => {
+            Source::List { kind: ListKind::Likes, id: entity, title: "Мне нравится".into() }
+        }
+        "PLAYLIST" => Source::List {
+            kind: ListKind::Playlist,
+            title: api.playlist_title(&entity).unwrap_or_default(),
+            id: entity,
+        },
         "ALBUM" => Source::List { kind: ListKind::Album, title: album(&entity), id: entity },
         "ARTIST" => Source::List { kind: ListKind::Artist, title: artist(&entity), id: entity },
         _ => Source::List { kind: ListKind::Tracks, id: String::new(), title: String::new() },

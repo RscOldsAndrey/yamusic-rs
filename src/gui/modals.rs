@@ -5,7 +5,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use slint::winit_030::{winit, WinitWindowAccessor};
 use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
+// Timer используется только в повторе размера под Linux (см. fit_mini_window).
+#[cfg(target_os = "linux")]
+use slint::Timer;
 use state::ListDownload;
 use yamusic_core::api::Track;
 use yamusic_core::config::{log, Config};
@@ -16,7 +20,7 @@ use yamusic_core::player::{Cmd, Loudness};
 
 use crate::platform::sys;
 
-use super::{keys, state, with_ctx, App, Ctx, Page, T, Theme};
+use super::{keys, state, style, with_ctx, App, Ctx, Page, T, Theme};
 use super::shell::{apply_mode, check_updates_now, clear_update};
 
 const DONATE_URL: &str = "https://pay.cloudtips.ru/p/befb620d";
@@ -95,11 +99,85 @@ impl Ctx {
             st.cfg.token_expires = t.expires_in.map(|s| yamusic_core::config::now_secs() + s);
             st.cfg.save();
         }
+        // Новый вход — новая попытка продления при следующем отказе сервера.
+        self.reauth.set(false);
         let ui = self.ui();
         let app = ui.global::<App>();
         app.set_logged_out(false);
         app.set_login_code(SharedString::new());
         self.player.send(Cmd::Login(t.access));
+    }
+
+    /// Сервер не принял токен входа при первом обращении. Токен обновления пробуют один раз:
+    /// пока идёт продление, статус плеера остаётся «отказ», и интерфейс ждёт его результата.
+    pub(super) fn on_token_rejected(self: &Rc<Self>) {
+        let has_refresh = self.st.borrow().cfg.refresh_token.is_some();
+        let tried = self.reauth.replace(true);
+        match yamusic_core::api::auth::recovery(has_refresh, tried) {
+            yamusic_core::api::auth::Recovery::Refresh => self.restore_token(),
+            yamusic_core::api::auth::Recovery::Wait => {}
+            yamusic_core::api::auth::Recovery::Login => self.drop_to_login(),
+        }
+    }
+
+    /// Продлить токен входа по токену обновления — без кода устройства.
+    pub(super) fn restore_token(self: &Rc<Self>) {
+        let Some(refresh) = self.st.borrow().cfg.refresh_token.clone() else { return };
+        std::thread::spawn(move || match yamusic_core::api::auth::refresh(&refresh) {
+            Ok(t) => {
+                log("токен входа продлён по токену обновления");
+                let _ = slint::invoke_from_event_loop(move || with_ctx(|c| c.login_done(t)));
+            }
+            Err(e) => {
+                log(format!("продлить токен входа не удалось: {e}"));
+                let _ = slint::invoke_from_event_loop(move || with_ctx(|c| c.drop_to_login()));
+            }
+        });
+    }
+
+    /// Мини-окно встаёт под текущий вид панели и её свёрнутость: смена вида или сворачивание
+    /// в строку переразмеривают окно сразу, без возврата в обычное. Вне мини-режима ничего не делает.
+    fn fit_mini_window(self: &Rc<Self>) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        // У классики своя мини-панель со своими размерами.
+        if !app.get_mini() || app.get_classic() {
+            return;
+        }
+        let (size, min) = {
+            let st = self.st.borrow();
+            let shaded = st.cfg.mini_shaded;
+            (super::mini::window_size(&st.cfg.mini_style, shaded), super::mini::min_window_size(&st.cfg.mini_style, shaded))
+        };
+        // Ограничение через winit, как в toggle-mini: Windows иначе не даст ужать окно.
+        ui.window().with_winit_window(|ww| {
+            ww.set_min_inner_size(Some(winit::dpi::LogicalSize::new(min.0, min.1)));
+        });
+        ui.window().set_size(slint::LogicalSize::new(size.0, size.1));
+        // Композитор на Linux возвращает прежний размер уже после запроса — повторяем, как в toggle-mini.
+        #[cfg(target_os = "linux")]
+        {
+            let weak = ui.as_weak();
+            Timer::single_shot(Duration::from_millis(150), move || {
+                let Some(ui) = weak.upgrade() else { return };
+                if ui.global::<App>().get_mini()
+                    && ui.window().size().height as f32 > (size.1 + 32.0) * ui.window().scale_factor()
+                {
+                    ui.window().set_size(slint::LogicalSize::new(size.0, size.1));
+                }
+            });
+        }
+    }
+
+    /// Восстановить вход нечем: токен входа стирается, остаётся экран входа.
+    fn drop_to_login(self: &Rc<Self>) {
+        {
+            let mut st = self.st.borrow_mut();
+            st.cfg.forget_token();
+            st.cfg.save();
+        }
+        log("вход не восстановить — экран входа");
+        self.login_start();
     }
 
     /// Токен живёт около года: за месяц до конца продлеваем его в фоне.
@@ -123,6 +201,15 @@ impl Ctx {
                         }
                         st.cfg.token_expires = t.expires_in.map(|s| yamusic_core::config::now_secs() + s);
                         st.cfg.save();
+                        // Фоновая смена токена иначе не оставляет следа: по журналу не отличить
+                        // её от повторного входа.
+                        let until = st
+                            .cfg
+                            .token_expires
+                            .and_then(|e| chrono::DateTime::from_timestamp(e as i64, 0))
+                            .map(|d| d.with_timezone(&chrono::Local).format("%d.%m.%Y").to_string())
+                            .unwrap_or_else(|| "?".into());
+                        log(format!("токен продлён в фоне, действует до {until}"));
                     })
                 });
             }
@@ -221,6 +308,16 @@ impl Ctx {
     fn setting(self: &Rc<Self>, id: &str) {
         let ui = self.ui();
         let app = ui.global::<App>();
+        // Акцент приходит с hex в id: свотчей в настройках несколько, у каждого свой цвет.
+        if let Some(hex) = id.strip_prefix("style-accent:") {
+            {
+                let mut st = self.st.borrow_mut();
+                st.cfg.style.accent = hex.to_string();
+                st.cfg.save();
+            }
+            style::apply(&ui, &self.st.borrow().cfg.style);
+            return;
+        }
         match id {
             "clear" => {
                 self.images.clear();
@@ -316,6 +413,57 @@ impl Ctx {
                     }
                 }
                 cfg.save();
+            }
+            "style-accent-default" => {
+                {
+                    let mut st = self.st.borrow_mut();
+                    st.cfg.style.accent = String::new();
+                    st.cfg.save();
+                }
+                style::apply(&ui, &self.st.borrow().cfg.style);
+            }
+            "style-density:normal" | "style-density:compact" => {
+                {
+                    let mut st = self.st.borrow_mut();
+                    st.cfg.style.density = if id.ends_with("compact") { 0.85 } else { 1.0 };
+                    st.cfg.save();
+                }
+                style::apply(&ui, &self.st.borrow().cfg.style);
+            }
+            "style-font:normal" | "style-font:large" => {
+                {
+                    let mut st = self.st.borrow_mut();
+                    st.cfg.style.font_scale = if id.ends_with("large") { 1.15 } else { 1.0 };
+                    st.cfg.save();
+                }
+                style::apply(&ui, &self.st.borrow().cfg.style);
+            }
+            "mini-style:card" | "mini-style:strip" | "mini-style:list" => {
+                let style = id.strip_prefix("mini-style:").unwrap_or("card");
+                app.set_mini_style(style.into());
+                {
+                    let mut st = self.st.borrow_mut();
+                    st.cfg.mini_style = style.to_string();
+                    st.cfg.save();
+                }
+                self.fit_mini_window();
+            }
+            "mini-shade" => {
+                let shaded = !app.get_mini_shaded();
+                app.set_mini_shaded(shaded);
+                {
+                    let mut st = self.st.borrow_mut();
+                    st.cfg.mini_shaded = shaded;
+                    st.cfg.save();
+                }
+                self.fit_mini_window();
+            }
+            "mini-ontop" => {
+                let on = !app.get_always_on_top();
+                app.set_always_on_top(on);
+                let mut st = self.st.borrow_mut();
+                st.cfg.mini_ontop = on;
+                st.cfg.save();
             }
             "download-flac" => {
                 let on = !app.get_download_flac();

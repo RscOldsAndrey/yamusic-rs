@@ -98,11 +98,10 @@ impl Ctx {
         let app = ui.global::<App>();
 
         if let Status::Failed(e) = &s.status {
-            // Токен отозван или истёк — обратно на экран входа.
+            // Сервер не принял токен входа: сначала продление по токену обновления, и только
+            // если оно не помогло — экран входа.
             if self.st.borrow().net.is_none() && e.contains("токен") && !app.get_logged_out() {
-                self.st.borrow_mut().cfg.forget_token();
-                self.st.borrow().cfg.save();
-                self.login_start();
+                self.on_token_rejected();
             } else if app.get_toast().is_empty() && !app.get_logged_out() {
                 self.toast(e.clone());
             }

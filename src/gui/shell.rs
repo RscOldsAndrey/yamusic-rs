@@ -291,7 +291,12 @@ fn finish_reveal(weak: slint::Weak<AppWindow>, first: bool, tries: u32) {
         sync_decorations(&ui);
         keep_on_screen(ui.window());
     }
-    sys::raise(ui.window());
+    if ui.global::<App>().get_mini() {
+        // Мини-панель не забирает фокус клавиатуры и при пробуждении вторым запуском.
+        ui.window().set_minimized(false);
+    } else {
+        sys::raise(ui.window());
+    }
     Timer::single_shot(Duration::from_millis(150), || with_ctx(|c| full_repaint(&c.ui())));
 }
 
@@ -662,8 +667,14 @@ fn install_tray(ui: &AppWindow, player: &Player) {
                         }
                         #[cfg(target_os = "linux")]
                         {
-                            sys::hide(ui.window());
-                            sys::trim_memory();
+                            // Свёрнутое кнопкой окно для Slint всё ещё показано: разворачиваем,
+                            // а не прячем в трей — иначе клик по «Развернуть» прячет окно.
+                            if sys::is_minimized(ui.window()) {
+                                sys::raise(ui.window());
+                            } else {
+                                sys::hide(ui.window());
+                                sys::trim_memory();
+                            }
                             platform::tray::refresh();
                         }
                     }
@@ -687,7 +698,9 @@ fn install_tray(ui: &AppWindow, player: &Player) {
                     #[cfg(windows)]
                     { !sys::is_shown(ui.window()) || sys::is_minimized(ui.window()) }
                     #[cfg(not(windows))]
-                    { !sys::is_shown(ui.window()) }
+                    // Иконное окно для Slint всё ещё «показано»: без проверки минимизации
+                    // меню трея после сворачивания кнопкой остаётся со «Свернуть».
+                    { !sys::is_shown(ui.window()) || sys::is_minimized(ui.window()) }
                 });
                 let s = p.state();
                 platform::tray::MenuState {
@@ -726,6 +739,15 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
         let Some(ui) = weak.upgrade() else { return };
         let app = ui.global::<App>();
         let w = ui.window();
+        // Размеры окна под вид мини-панели из конфига (полоска или карточка); классическая
+        // тема мини не касается — у неё свои размеры из classic_mini.
+        let mut size = (400.0f32, 88.0);
+        let mut min = (320.0f32, 88.0);
+        with_ctx(|c| {
+            let st = c.st.borrow();
+            size = super::mini::window_size(&st.cfg.mini_style, st.cfg.mini_shaded);
+            min = super::mini::min_window_size(&st.cfg.mini_style, st.cfg.mini_shaded);
+        });
         if !app.get_mini() {
             let was_max = window_maximized(w);
             pl.normal.set(Some((window_pos(w), w.size(), was_max)));
@@ -744,11 +766,19 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
                     ww.set_maximized(false);
                 }
                 ww.set_decorations(false);
-                ww.set_min_inner_size(Some(if app.get_classic() { LogicalSize::new(150.0, 150.0) } else { LogicalSize::new(320.0, 88.0) }));
+                ww.set_min_inner_size(Some(if app.get_classic() { LogicalSize::new(150.0, 150.0) } else { LogicalSize::new(min.0, min.1) }));
             });
+            // Мини-панель не принимает фокус клавиатуры: клики по ней не отнимают клавиши у окна,
+            // где пользователь работает, переключение раскладки доходит по назначению. Фокус,
+            // доставшийся панели при появлении, отдаём соседнему окну.
+            #[cfg(target_os = "linux")]
+            {
+                sys::set_focusable(w, false);
+                sys::yield_focus(w);
+            }
             let k = w.scale_factor();
             let (mini_w, mini_h) = match pl.classic_mini.get() {
-                _ if !app.get_classic() => (400.0, 88.0),
+                _ if !app.get_classic() => (size.0, size.1),
                 Some(s) => ((s.width as f32 / k).clamp(150.0, 500.0), (s.height as f32 / k).clamp(150.0, 500.0)),
                 None => (300.0, 300.0),
             };
@@ -787,6 +817,12 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
                 ww.set_max_inner_size(None::<LogicalSize<f64>>);
                 ww.set_min_inner_size(Some(LogicalSize::new(960.0, 640.0)));
             });
+            // Обычное окно снова принимает клавиатуру и берёт фокус: пользователь его открыл.
+            #[cfg(target_os = "linux")]
+            {
+                sys::set_focusable(w, true);
+                w.with_winit_window(|ww| ww.focus_window());
+            }
             sync_titlebar(&ui);
             let (target, pos, max) = match pl.normal.take() {
                 Some((pos, size, max)) => (if max { pl.restored.get().unwrap_or(size) } else { size }, pos, max),

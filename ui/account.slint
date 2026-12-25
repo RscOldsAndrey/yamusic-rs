@@ -2,6 +2,7 @@
 
 import { Theme } from "theme.slint";
 import { Icons, Icon, Cover, NavCircle, PillButton, ScrollBar, Label } from "widgets.slint";
+import { Style } from "style.slint";
 import { T, App } from "state.slint";
 
 // Меню профиля — окно Яндекс ID оригинала (iframe yandex.ru/user-id): 320 в ширину,
@@ -333,6 +334,29 @@ component SecondsSlider inherits Rectangle {
     }
 }
 
+// Свотч акцента: кружок цвета с обводкой при выборе. Первый в ряду — цвет темы.
+component AccentSwatch inherits Rectangle {
+    in property <color> ink;
+    in property <bool> selected;
+    callback clicked;
+    width: 28px;
+    height: 28px;
+    Rectangle {
+        x: 0;
+        y: 4px;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: ink;
+        border-width: selected ? 2px : 1px;
+        border-color: selected ? Theme.controls-color-primary-text-enabled : Theme.outline-color-primary-disabled;
+    }
+    TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 // Вариант режима работы: кружок выбора, название и подпись.
 component ModeOption inherits Rectangle {
     in property <string> title;
@@ -591,6 +615,80 @@ export component SettingsPage inherits Rectangle {
                 toggle: true;
                 on: App.download-flac;
                 clicked => { App.setting("download-flac"); }
+            }
+            VerticalLayout {
+                spacing: 16px;
+                Text {
+                    height: 24px;
+                    text: T.t("Оформление");
+                    vertical-alignment: center;
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: Theme.controls-color-primary-text-enabled-variant;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    AccentSwatch { ink: Theme.controls-color-primary-default-enabled; selected: Style.accent == transparent; clicked => { App.setting("style-accent-default"); } }
+                    AccentSwatch { ink: #ff5c5c; selected: Style.accent == #ff5c5c; clicked => { App.setting("style-accent:#ff5c5c"); } }
+                    AccentSwatch { ink: #ff9f43; selected: Style.accent == #ff9f43; clicked => { App.setting("style-accent:#ff9f43"); } }
+                    AccentSwatch { ink: #35d07f; selected: Style.accent == #35d07f; clicked => { App.setting("style-accent:#35d07f"); } }
+                    AccentSwatch { ink: #3f8cff; selected: Style.accent == #3f8cff; clicked => { App.setting("style-accent:#3f8cff"); } }
+                    AccentSwatch { ink: #9b5cff; selected: Style.accent == #9b5cff; clicked => { App.setting("style-accent:#9b5cff"); } }
+                    AccentSwatch { ink: #ff5ca8; selected: Style.accent == #ff5ca8; clicked => { App.setting("style-accent:#ff5ca8"); } }
+                }
+                ModeOption {
+                    title: T.t("Плотность: обычная");
+                    desc: T.t("Стандартные отступы и скругления");
+                    selected: Style.density-scale == 1.0;
+                    clicked => { App.setting("style-density:normal"); }
+                }
+                ModeOption {
+                    title: T.t("Плотность: компактная");
+                    desc: T.t("Меньше отступов, скруглений и размера обложек");
+                    selected: Style.density-scale < 1.0;
+                    clicked => { App.setting("style-density:compact"); }
+                }
+                ModeOption {
+                    title: T.t("Шрифт: обычный");
+                    desc: T.t("Стандартный размер текста");
+                    selected: Style.font-scale == 1.0;
+                    clicked => { App.setting("style-font:normal"); }
+                }
+                ModeOption {
+                    title: T.t("Шрифт: крупный");
+                    desc: T.t("Текст чуть больше базового");
+                    selected: Style.font-scale > 1.0;
+                    clicked => { App.setting("style-font:large"); }
+                }
+            }
+            VerticalLayout {
+                spacing: 16px;
+                Text {
+                    height: 24px;
+                    text: T.t("Мини-панель");
+                    vertical-alignment: center;
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: Theme.controls-color-primary-text-enabled-variant;
+                }
+                ModeOption {
+                    title: T.t("Карточка");
+                    desc: T.t("Плашка с названием и громкостью");
+                    selected: App.mini-style != "strip";
+                    clicked => { App.setting("mini-style:card"); }
+                }
+                ModeOption {
+                    title: T.t("Полоска");
+                    desc: T.t("Узкая полоска только с кнопками воспроизведения");
+                    selected: App.mini-style == "strip";
+                    clicked => { App.setting("mini-style:strip"); }
+                }
+                ModeOption {
+                    title: T.t("Плеер с листами");
+                    desc: T.t("Компактное окно с плейлистами, альбомами и исполнителями");
+                    selected: App.mini-style == "list";
+                    clicked => { App.setting("mini-style:list"); }
+                }
             }
             if App.hidden-blocks != "": SettingItem {
                 title: T.t("Вернуть скрытые блоки");

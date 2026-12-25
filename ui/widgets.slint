@@ -1,6 +1,7 @@
 // Общие элементы: иконки из sprite.svg, кнопки, обложки, поле ввода, заглушки загрузки.
 
 import { Theme } from "theme.slint";
+import { Style } from "style.slint";
 import { App } from "state.slint";
 
 // Картинки задаёт Rust при запуске из спрайта официального приложения.
@@ -285,9 +286,10 @@ export component IconButton inherits Rectangle {
         animate colorize { duration: App.motion ? Theme.duration-transition : 0ms; }
     }
     ta := TouchArea {
-        enabled: enabled;
-        mouse-cursor: MouseCursor.pointer;
-        clicked => { root.clicked(); }
+        // TouchArea не выключаем: неактивная кнопка внутри bar-ta пропустила бы клик в
+        // панель, а та открывает фуллскрин. Клик съедаем всегда, действие — по доступности.
+        mouse-cursor: enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { if enabled { root.clicked(); } }
     }
 }
 
@@ -298,7 +300,7 @@ export component BarButton inherits Rectangle {
     in property <bool> active;
     in property <brush> ink: #ffffff80;
     in property <brush> ink-hover: Theme.controls-color-secondary-text-hovered;
-    in property <brush> ink-active: Theme.controls-color-primary-default-enabled;
+    in property <brush> ink-active: Style.accent-or(Theme.controls-color-primary-default-enabled);
     in property <bool> grow-on-hover;
     in property <bool> animate-like;
     in property <bool> smooth-color: grow-on-hover;
@@ -333,11 +335,12 @@ export component BarButton inherits Rectangle {
         animate colorize { duration: App.motion && root.smooth-color ? Theme.duration-transition : 0ms; easing: ease; }
     }
     ta := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: MouseCursor.pointer;
-        clicked => { root.clicked(); }
+        // TouchArea не выключаем: неактивная кнопка в бар-ta пропустила бы клик в панель,
+        // а та открывает фуллскрин. Клик съедаем всегда, действие — по доступности.
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { if root.enabled { root.clicked(); } }
         scroll-event(e) => {
-            if !root.scroll-volume {
+            if !root.scroll-volume || !root.enabled {
                 return reject;
             }
             App.set-volume(App.wheel-volume(e.delta-y));
@@ -413,7 +416,7 @@ export component PillButton inherits Rectangle {
     width: label.preferred-width + (has-icon ? 24px + 4px : 0px) + 2 * 16px;
     border-radius: self.height / 2;
     background: primary
-        ? (ta.pressed ? Theme.controls-color-primary-default-pressed : ta.has-hover ? Theme.controls-color-primary-default-hovered : Theme.controls-color-primary-default-enabled)
+        ? (ta.pressed ? Style.accent-or(Theme.controls-color-primary-default-pressed) : ta.has-hover ? Style.accent-or(Theme.controls-color-primary-default-hovered) : Style.accent-or(Theme.controls-color-primary-default-enabled))
         : (ta.pressed ? Theme.controls-color-secondary-default-pressed : ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled);
     animate background { duration: App.motion ? Theme.duration-transition : 0ms; }
     HorizontalLayout {
@@ -454,7 +457,7 @@ export component Pic inherits Image {
 
 export component Cover inherits Rectangle {
     in property <image> source;
-    in property <length> radius: Theme.radius-size-m;
+    in property <length> radius: Theme.radius-size-m * Style.radius-scale;
     in property <bool> round;
     // Прозрачность картинки без слоя: opacity на самой Cover в Skia стоит отдельного слоя.
     in property <float> alpha: 1;

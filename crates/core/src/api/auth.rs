@@ -143,3 +143,65 @@ pub fn refresh(refresh_token: &str) -> Result<Token, String> {
     )?;
     token_from(&v).ok_or_else(|| v.get("error_description").and_then(|e| e.as_str()).unwrap_or("не удалось продлить вход").to_string())
 }
+
+/// Чем получить рабочий токен входа при старте.
+#[derive(Debug, PartialEq)]
+pub enum Start {
+    Ready,
+    Refresh,
+    Login,
+}
+
+pub fn start_action(has_token: bool, has_refresh: bool) -> Start {
+    if has_token {
+        Start::Ready
+    } else if has_refresh {
+        Start::Refresh
+    } else {
+        Start::Login
+    }
+}
+
+/// Что делать, когда сервер отверг токен входа.
+#[derive(Debug, PartialEq)]
+pub enum Recovery {
+    Refresh,
+    /// Продление уже идёт: поток сам покажет экран входа, если и оно не поможет.
+    Wait,
+    Login,
+}
+
+/// Токен обновления пробуют один раз за сессию; пока он пробуется, интерфейс ждёт.
+pub fn recovery(has_refresh: bool, tried: bool) -> Recovery {
+    if tried {
+        Recovery::Wait
+    } else if has_refresh {
+        Recovery::Refresh
+    } else {
+        Recovery::Login
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_prefers_saved_token_then_refresh() {
+        // Рабочий токен входа не трогаем; без него продление лучше экрана входа.
+        assert_eq!(start_action(true, true), Start::Ready);
+        assert_eq!(start_action(true, false), Start::Ready);
+        assert_eq!(start_action(false, true), Start::Refresh);
+        assert_eq!(start_action(false, false), Start::Login);
+    }
+
+    #[test]
+    fn rejected_token_is_renewed_once_before_login() {
+        // Сервер отверг токен входа: один раз пробуем токен обновления. Пока оно идёт, статус
+        // плеера остаётся «отказ», и интерфейс должен ждать, а не стирать токен: поток сам
+        // покажет экран входа, если продление не поможет.
+        assert_eq!(recovery(true, false), Recovery::Refresh);
+        assert_eq!(recovery(false, false), Recovery::Login);
+        assert_eq!(recovery(true, true), Recovery::Wait);
+    }
+}

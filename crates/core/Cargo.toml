@@ -6,9 +6,6 @@ rust-version = "1.95"
 license = "GPL-3.0-only"
 publish = false
 
-[features]
-socks = ["reqwest/socks"]
-
 [dependencies]
 rodio = { version = "0.20", default-features = false }
 # Оконный sinc для пересчёта частоты файла в частоту устройства. FFT-ресемплер не используем.

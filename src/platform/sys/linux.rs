@@ -6,6 +6,14 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
+use x11rb::connection::Connection;
+use x11rb::protocol::xproto::{
+    self, AtomEnum, ClientMessageData, ClientMessageEvent, ConnectionExt as _, EventMask,
+    GetPropertyReply, Window as XWindow,
+};
+use x11rb::properties::WmHints;
+use x11rb::rust_connection::RustConnection;
+use yamusic_core::config::log;
 
 /// Как app_id в main.rs и имя .desktop в пакете.
 const APP_ID: &str = "yamusic-rs";
@@ -54,6 +62,98 @@ pub fn raise(w: &slint::Window) {
     w.with_winit_window(|w| w.focus_window());
 }
 
+/// Своя связь с X-сервером: winit не даёт менять ICCCM-свойства окна после его создания.
+fn x_connect() -> Option<(RustConnection, XWindow)> {
+    let (conn, screen) = x11rb::connect(None).ok()?;
+    let root = conn.setup().roots.get(screen)?.root;
+    Some((conn, root))
+}
+
+fn x_atom(conn: &RustConnection, name: &str) -> Option<xproto::Atom> {
+    Some(conn.intern_atom(false, name.as_bytes()).ok()?.reply().ok()?.atom)
+}
+
+fn x_get_windows(conn: &RustConnection, root: XWindow, name: &str, len: u32) -> Option<GetPropertyReply> {
+    let reply = conn.get_property(false, root, x_atom(conn, name)?, AtomEnum::WINDOW, 0, len).ok()?.reply().ok()?;
+    Some(reply)
+}
+
+/// Идентификатор окна X11. На Wayland None: фокусом там управляет композитор,
+/// и поле `input` ему ни о чём не говорит.
+fn xid_of(w: &slint::Window) -> Option<XWindow> {
+    w.with_winit_window(|ww| {
+        use winit::platform::wayland::WindowExtWayland as _;
+        (ww.xdg_toplevel().is_none()).then(|| u64::from(ww.id()) as XWindow)
+    })
+    .flatten()
+}
+
+/// Поле `input` в WM_HINTS: false — менеджер окон не отдаёт окну фокус клавиатуры ни при
+/// появлении, ни при клике. Мини-панель управляется только мышью: клавиши остаются у окна,
+/// где пользователь работает, переключение раскладки доходит по назначению.
+pub fn set_focusable(w: &slint::Window, on: bool) {
+    let Some(xid) = xid_of(w) else {
+        log("фокусируемость: окно не X11 — не трогаю");
+        return;
+    };
+    let Some((conn, _)) = x_connect() else {
+        log("фокусируемость: нет связи с X-сервером");
+        return;
+    };
+    let mut hints = WmHints::get(&conn, xid)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+        .flatten()
+        .unwrap_or_default();
+    hints.input = Some(on);
+    match hints.set(&conn, xid) {
+        Ok(cookie) => {
+            let result = cookie.check().map_or_else(|e| e.to_string(), |_| "записано".into());
+            log(format!("фокусируемость окна 0x{xid:x}: input={on} — {result}"));
+        }
+        Err(e) => log(format!("фокусируемость окна 0x{xid:x}: запрос не ушёл: {e}")),
+    }
+    let _ = conn.flush();
+}
+
+/// Отдать фокус клавиатуры окну, которое в стеке стоит прямо под мини-панелью, — там
+/// пользователь работал до неё. Без этого панель после запуска с `--mini` держит фокус,
+/// пока в неё не кликнут.
+pub fn yield_focus(w: &slint::Window) {
+    let Some(xid) = xid_of(w) else { return };
+    let Some((conn, root)) = x_connect() else { return };
+    let Some(active) = x_get_windows(&conn, root, "_NET_ACTIVE_WINDOW", 1) else { return };
+    if active.value32().and_then(|mut ids| ids.next()) != Some(xid) {
+        return; // Фокус уже не на панели.
+    }
+    let Some(stack) = x_get_windows(&conn, root, "_NET_CLIENT_LIST_STACKING", 1024) else { return };
+    let ids: Vec<XWindow> = stack.value32().map(|iter| iter.collect()).unwrap_or_default();
+    // Сосед снизу, который вообще принимает фокус: без override-redirect и без input=false
+    // (доки, панели, уведомления). Менеджер окон неактивируемое пропустит, и фокус остался
+    // бы на панели.
+    let Some(below) = ids.iter().rev().find(|&&win| win != xid && focusable(&conn, win)).copied() else { return };
+    let Some(activate) = x_atom(&conn, "_NET_ACTIVE_WINDOW") else { return };
+    // source=2 (приложение), timestamp=0 (CurrentTime): активируем соседнее окно через менеджер окон.
+    let ev = ClientMessageEvent::new(32, below, activate, ClientMessageData::from([2u32, 0, 0, 0, 0]));
+    let _ = conn.send_event(false, root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, ev);
+    let _ = conn.flush();
+}
+
+/// Умеет ли окно принимать фокус клавиатуры: не override-redirect и в WM_HINTS нет input=false.
+fn focusable(conn: &RustConnection, win: XWindow) -> bool {
+    let Ok(attr) = conn.get_window_attributes(win) else { return false };
+    let Ok(attr) = attr.reply() else { return false };
+    if attr.override_redirect {
+        return false;
+    }
+    WmHints::get(conn, win)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+        .flatten()
+        .and_then(|hints| hints.input)
+        .unwrap_or(true)
+}
+
 /// Спрятать окно в трей (на Wayland Slint закрывает поверхность, на X11 скрывает окно).
 pub fn hide(w: &slint::Window) {
     let _ = w.hide();
@@ -62,6 +162,12 @@ pub fn hide(w: &slint::Window) {
 /// Показано ли сейчас окно.
 pub fn is_shown(w: &slint::Window) -> bool {
     w.is_visible()
+}
+
+/// Свёрнуто ли окно в значок: Slint считает иконное окно видимым, а трей по «показано»
+/// решает, что писать в меню — «Свернуть» или «Развернуть». На Wayland состояния нет — не свёрнуто.
+pub fn is_minimized(w: &slint::Window) -> bool {
+    w.with_winit_window(|w| w.is_minimized().unwrap_or(false)).unwrap_or(false)
 }
 
 pub fn scale(w: &slint::Window) -> f32 {

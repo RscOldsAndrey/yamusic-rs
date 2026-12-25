@@ -906,7 +906,9 @@ export component WavePage inherits Rectangle {
     if App.wave-menu-open && App.wave-menu: TouchArea {
         clicked => { App.wave-menu-open = false; }
     }
-    if App.has-track && App.wave-context: ContextPill {
+    // Без заголовка челка рисовала бы пустую пилюлю и крестик сброса: на тёмном поле два
+    // «фантомных» кружка (сессия плейлиста восстанавливается без названия, wave_session.rs).
+    if App.has-track && App.wave-context && App.source-title != "": ContextPill {
         x: text-x;
         y: 24px;
         width: text-w;
